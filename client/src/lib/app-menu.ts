@@ -1,5 +1,5 @@
 import type { DashboardSummary } from "@khanico/shared";
-import { apiGet, getCurrentUserName } from "./api-client";
+import { apiGet, getCurrentUserName, isAdmin } from "./api-client";
 import { icon, type IconName } from "./icons";
 
 function escapeHtml(value: string): string {
@@ -31,7 +31,7 @@ function countBadge(n: number): string | null {
 
 const HOME: MenuItem = { route: "dashboard", label: "Home", icon: "home" };
 
-const SECTIONS: { title: string; items: MenuItem[] }[] = [
+const SECTIONS: { title: string; items: MenuItem[]; adminOnly?: boolean }[] = [
   {
     title: "Warehouse",
     items: [
@@ -57,6 +57,11 @@ const SECTIONS: { title: string; items: MenuItem[] }[] = [
       { route: "sale-order", label: "Sale Orders", icon: "file-text", badge: (s) => countBadge(s.draftOrderCount) },
       { route: "sale-order/new", label: "New Sale Order", icon: "plus" },
     ],
+  },
+  {
+    title: "Admin",
+    adminOnly: true,
+    items: [{ route: "settings", label: "Settings", icon: "settings" }],
   },
 ];
 
@@ -111,7 +116,7 @@ export function mountAppMenu(button: HTMLButtonElement, options: AppMenuOptions)
       </div>
       <div class="app-menu-body">
         ${renderItem(HOME)}
-        ${SECTIONS.map(
+        ${SECTIONS.filter((section) => !section.adminOnly || isAdmin()).map(
           (section) => `
             <div class="app-menu-section-title">${escapeHtml(section.title)}</div>
             ${section.items.map(renderItem).join("")}`

@@ -1,13 +1,19 @@
 import type {
   BackorderDecisionResult,
+  BinOption,
+  LocationOption,
   Picking,
   PickingLine,
   PickingStatusFilter,
   PickingTypeGroup,
   PickingTypeSettings,
+  ScanResult,
+  ScanRules,
   ValidatePickingResult,
 } from "@khanico/shared";
 import type { OdooClient } from "./client.js";
+import { config } from "../config.js";
+import { getSettings } from "../settings-store.js";
 
 const STATUS_FILTER_STATES: Record<Exclude<PickingStatusFilter, "all">, string[]> = {
   pending: ["assigned", "confirmed", "waiting"],
@@ -422,18 +428,231 @@ export async function getPickingDemandLines(client: OdooClient, pickingId: numbe
   }));
 }
 
-export async function findMoveLineByBarcode(
-  client: OdooClient,
-  pickingId: number,
-  barcode: string
-): Promise<PickingLine | null> {
+async function findProductIdByBarcode(client: OdooClient, barcode: string): Promise<number | null> {
   const products = await client.searchRead("product.product", [["barcode", "=", barcode]], ["id"], {
     limit: 1,
   });
-  if (products.length === 0) return null;
+  return products[0]?.id ?? null;
+}
 
-  const lines = await getPickingLines(client, pickingId);
-  return lines.find((line) => line.productId === products[0].id && !line.picked) ?? null;
+export class InvalidBinError extends Error {}
+export class SourceScanRequiredError extends Error {}
+
+/**
+ * Whether an operation type requires a confirmed shelf for every product: as set on the Settings page,
+ * or, until that's first saved, if its name is listed in SOURCE_SCAN_OPERATION_TYPES.
+ */
+export async function isSourceScanRequired(pickingTypeId: number, pickingTypeName: string): Promise<boolean> {
+  const settings = await getSettings();
+  if (settings) return settings.sourceScanPickingTypeIds.includes(pickingTypeId);
+  return config.sourceScanOperationTypes.includes(pickingTypeName.trim().toLowerCase());
+}
+
+export async function getScanRules(client: OdooClient, pickingId: number): Promise<ScanRules> {
+  const pickings = await client.searchRead("stock.picking", [["id", "=", pickingId]], ["picking_type_id"]);
+  const types = await client.searchRead("stock.picking.type", [["id", "=", pickings[0].picking_type_id[0]]], ["name"]);
+  return { sourceScanRequired: await isSourceScanRequired(types[0].id, types[0].name) };
+}
+
+/** The transfer's source location: lines can only be picked from bins inside it. */
+async function getPickingSourceLocationId(client: OdooClient, pickingId: number): Promise<number> {
+  const rows = await client.searchRead("stock.picking", [["id", "=", pickingId]], ["location_id"]);
+  return rows[0].location_id[0];
+}
+
+/** A bin under the transfer's source location with this barcode, if there is one. */
+async function findBinByBarcode(client: OdooClient, pickingId: number, barcode: string): Promise<LocationOption | null> {
+  const sourceLocationId = await getPickingSourceLocationId(client, pickingId);
+  const rows = await client.searchRead(
+    "stock.location",
+    [
+      ["barcode", "=", barcode],
+      ["usage", "=", "internal"],
+      ["id", "child_of", sourceLocationId],
+    ],
+    ["id", "complete_name", "barcode"],
+    { limit: 1 }
+  );
+  return rows[0] ? { id: rows[0].id, name: rows[0].complete_name, barcode: rows[0].barcode || null } : null;
+}
+
+const BIN_LINE_FIELDS = ["picking_id", "move_id", "product_id", "product_uom_id", "location_id", "location_dest_id", "quantity", "lot_id", "picked"];
+
+async function getLineOnPicking(client: OdooClient, pickingId: number, lineId: number): Promise<any> {
+  const rows = await client.searchRead("stock.move.line", [["id", "=", lineId]], BIN_LINE_FIELDS);
+  if (rows.length === 0 || rows[0].picking_id?.[0] !== pickingId) {
+    throw new InvalidBinError("This line isn't on this transfer.");
+  }
+  return rows[0];
+}
+
+/**
+ * Bins under the transfer's source location holding the line's product, with the quantity free to
+ * take in each: on hand minus what's already reserved, plus this line's own reservation in its
+ * current bin (moving it frees that up).
+ */
+async function getBinsForLine(client: OdooClient, pickingId: number, line: any): Promise<BinOption[]> {
+  const sourceLocationId = await getPickingSourceLocationId(client, pickingId);
+  const quants = await client.searchRead(
+    "stock.quant",
+    [
+      ["product_id", "=", line.product_id[0]],
+      ["location_id", "child_of", sourceLocationId],
+      ["location_id.usage", "=", "internal"],
+      ["quantity", ">", 0],
+    ],
+    ["location_id", "quantity", "reserved_quantity"],
+    { order: "location_id" }
+  );
+
+  const binsById = new Map<number, BinOption>();
+  for (const quant of quants) {
+    const locationId = quant.location_id[0];
+    const bin = binsById.get(locationId) ?? {
+      locationId,
+      locationName: quant.location_id[1],
+      barcode: null,
+      availableQty: 0,
+      isCurrent: locationId === line.location_id[0],
+    };
+    // Separate lots/packages in the same bin come back as separate quants.
+    bin.availableQty += quant.quantity - quant.reserved_quantity;
+    binsById.set(locationId, bin);
+  }
+  const current = binsById.get(line.location_id[0]);
+  if (current) current.availableQty += line.quantity;
+
+  const bins = [...binsById.values()].filter((bin) => bin.isCurrent || bin.availableQty > 0);
+  if (bins.length > 0) {
+    const locations = await client.searchRead("stock.location", [["id", "in", bins.map((b) => b.locationId)]], ["id", "barcode"]);
+    for (const location of locations) {
+      binsById.get(location.id)!.barcode = location.barcode || null;
+    }
+  }
+  return bins;
+}
+
+export async function listBinsForLine(client: OdooClient, pickingId: number, lineId: number): Promise<BinOption[]> {
+  return getBinsForLine(client, pickingId, await getLineOnPicking(client, pickingId, lineId));
+}
+
+/**
+ * Picks `quantity` of a line from another bin instead of the one Odoo reserved. The whole line
+ * moves when it's the full quantity; otherwise it's split, leaving the rest in the original bin.
+ * Odoo moves the reservation itself when a move line's location or quantity is written.
+ * Returns the id of the line now in the new bin.
+ */
+export async function takeLineFromBin(
+  client: OdooClient,
+  pickingId: number,
+  lineId: number,
+  locationId: number,
+  quantity: number
+): Promise<number> {
+  const line = await getLineOnPicking(client, pickingId, lineId);
+  if (line.lot_id) {
+    throw new InvalidBinError(`"${line.product_id[1]}" is tracked by lot/serial number — change its bin in Odoo.`);
+  }
+  if (line.location_id[0] === locationId) {
+    throw new InvalidBinError("The line is already picked from this bin.");
+  }
+  if (!(quantity > 0) || quantity > line.quantity) {
+    throw new InvalidBinError(`Quantity must be between 0 and ${line.quantity}.`);
+  }
+  const bin = (await getBinsForLine(client, pickingId, line)).find((b) => b.locationId === locationId);
+  if (!bin || bin.availableQty <= 0) {
+    throw new InvalidBinError("None of this product is free to take in that bin.");
+  }
+  if (quantity > bin.availableQty) {
+    throw new InvalidBinError(`Only ${bin.availableQty} free to take in ${bin.locationName}.`);
+  }
+
+  if (quantity === line.quantity) {
+    await client.executeKw("stock.move.line", "write", [[lineId], { location_id: locationId }]);
+    return lineId;
+  }
+  await client.executeKw("stock.move.line", "write", [[lineId], { quantity: line.quantity - quantity }]);
+  return client.executeKw<number>("stock.move.line", "create", [
+    {
+      move_id: line.move_id[0],
+      picking_id: pickingId,
+      product_id: line.product_id[0],
+      product_uom_id: line.product_uom_id[0],
+      location_id: locationId,
+      location_dest_id: line.location_dest_id[0],
+      quantity,
+      picked: line.picked,
+    },
+  ]);
+}
+
+/**
+ * Picks a line by hand, saying which bin `quantity` was taken from — the manual alternative to scanning
+ * the shelf then the product. The line moves (or splits) to that bin if Odoo reserved it elsewhere.
+ */
+export async function pickLineFromBin(
+  client: OdooClient,
+  pickingId: number,
+  lineId: number,
+  locationId: number,
+  quantity: number
+): Promise<number> {
+  const line = await getLineOnPicking(client, pickingId, lineId);
+  if (!(quantity > 0)) {
+    throw new InvalidBinError("Quantity must be above 0.");
+  }
+  const pickedLineId =
+    line.location_id[0] === locationId ? lineId : await takeLineFromBin(client, pickingId, lineId, locationId, quantity);
+  await confirmMoveLine(client, pickedLineId, quantity);
+  return pickedLineId;
+}
+
+/**
+ * A scan on a transfer: a bin barcode selects that bin; a product barcode confirms the product's next
+ * unpicked line. With a bin selected, the product is picked from that bin — the line moves (or splits,
+ * if the bin has less than the line needs) when Odoo reserved it somewhere else.
+ */
+export async function scanOnPicking(
+  client: OdooClient,
+  pickingId: number,
+  barcode: string,
+  qty?: number,
+  locationId?: number
+): Promise<ScanResult | null> {
+  const productId = await findProductIdByBarcode(client, barcode);
+  if (productId === null) {
+    const location = await findBinByBarcode(client, pickingId, barcode);
+    return location ? { kind: "location", location } : null;
+  }
+
+  const unpicked = (await getPickingLines(client, pickingId)).filter((l) => l.productId === productId && !l.picked);
+  if (unpicked.length === 0) return null;
+  if (!locationId && (await getScanRules(client, pickingId)).sourceScanRequired) {
+    throw new SourceScanRequiredError("Scan the shelf you're picking this product from first.");
+  }
+
+  const line = (locationId && unpicked.find((l) => l.locationId === locationId)) || unpicked[0];
+  if (!locationId || line.locationId === locationId) {
+    await confirmMoveLine(client, line.id, qty ?? line.quantity);
+    return { kind: "product", lineId: line.id, message: null };
+  }
+
+  const bin = (await listBinsForLine(client, pickingId, line.id)).find((b) => b.locationId === locationId);
+  if (!bin || bin.availableQty <= 0) {
+    throw new InvalidBinError(`No ${line.productName} free to take in this bin.`);
+  }
+  const takeQty = Math.min(qty ?? line.quantity, line.quantity, bin.availableQty);
+  const newLineId = await takeLineFromBin(client, pickingId, line.id, locationId, takeQty);
+  await confirmMoveLine(client, newLineId, takeQty);
+  const remaining = line.quantity - takeQty;
+  return {
+    kind: "product",
+    lineId: newLineId,
+    message:
+      remaining > 0
+        ? `Took ${takeQty} from ${bin.locationName}. ${remaining} still to pick from ${line.locationName}.`
+        : `Picked from ${bin.locationName} instead of ${line.locationName}.`,
+  };
 }
 
 export class OverRequestedQtyError extends Error {
@@ -485,9 +704,13 @@ export async function confirmMoveLine(
 
 export async function setMoveLinePicked(
   client: OdooClient,
+  pickingId: number,
   lineId: number,
   picked: boolean
 ): Promise<void> {
+  if (picked && (await getScanRules(client, pickingId)).sourceScanRequired) {
+    throw new SourceScanRequiredError("Scan the shelf, then the product, to pick it.");
+  }
   await client.executeKw("stock.move.line", "write", [[lineId], { picked }]);
 }
 
@@ -509,6 +732,16 @@ export async function validatePicking(
   client: OdooClient,
   pickingId: number
 ): Promise<ValidatePickingResult> {
+  // With nothing picked, Odoo's button_validate picks every line itself, which would skip the shelf scans.
+  if ((await getScanRules(client, pickingId)).sourceScanRequired) {
+    const pickedCount = await client.searchCount("stock.move.line", [
+      ["picking_id", "=", pickingId],
+      ["picked", "=", true],
+    ]);
+    if (pickedCount === 0) {
+      throw new SourceScanRequiredError("Scan each product's shelf and the product before validating.");
+    }
+  }
   const result = await client.executeKw<unknown>("stock.picking", "button_validate", [[pickingId]]);
   if (result === true) {
     return { validated: true, backorder: null };

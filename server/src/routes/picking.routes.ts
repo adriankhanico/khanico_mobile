@@ -1,18 +1,23 @@
 import { Router } from "express";
-import type { PickingStatusFilter, ScanRequest } from "@khanico/shared";
+import type { PickingStatusFilter, ScanRequest, TakeFromBinRequest } from "@khanico/shared";
 import { createOdooClientForUser } from "../odoo/client.js";
 import {
-  confirmMoveLine,
-  findMoveLineByBarcode,
   getPicking,
   getPickingDemandLines,
   getPickingLines,
   getPickingTypeSettings,
+  getScanRules,
+  InvalidBinError,
+  listBinsForLine,
   listOpenPickings,
   listOpenPickingsGrouped,
   OverRequestedQtyError,
+  pickLineFromBin,
   resolveBackorder,
+  scanOnPicking,
   setMoveLinePicked,
+  SourceScanRequiredError,
+  takeLineFromBin,
   updateMoveLineQuantity,
   validatePicking,
 } from "../odoo/picking.js";
@@ -109,25 +114,111 @@ pickingRouter.post("/:id/scan", async (req, res, next) => {
   try {
     const client = createOdooClientForUser(req.odoo!);
     const pickingId = Number(req.params.id);
-    const { barcode, qty } = req.body as ScanRequest;
+    const { barcode, qty, locationId } = req.body as ScanRequest;
     if (!barcode) {
       return res.status(400).json({ error: "bad_request", message: "barcode is required" });
     }
 
-    const line = await findMoveLineByBarcode(client, pickingId, barcode);
-    if (!line) {
-      return res.status(404).json({ error: "not_found", message: "No matching unpicked line for this barcode" });
-    }
-
     try {
-      await confirmMoveLine(client, line.id, qty ?? line.quantity);
+      const result = await scanOnPicking(client, pickingId, barcode, qty, locationId);
+      if (!result) {
+        return res.status(404).json({ error: "not_found", message: "No matching unpicked line or bin for this barcode" });
+      }
+      res.json(result);
     } catch (err) {
+      if (err instanceof OverRequestedQtyError) {
+        return res.status(400).json({ error: "over_requested_qty", message: err.message });
+      }
+      if (err instanceof InvalidBinError) {
+        return res.status(400).json({ error: "invalid_bin", message: err.message });
+      }
+      if (err instanceof SourceScanRequiredError) {
+        return res.status(400).json({ error: "source_scan_required", message: err.message });
+      }
+      throw err;
+    }
+  } catch (err) {
+    next(err);
+  }
+});
+
+pickingRouter.get("/:id/scan-rules", async (req, res, next) => {
+  try {
+    const client = createOdooClientForUser(req.odoo!);
+    res.json(await getScanRules(client, Number(req.params.id)));
+  } catch (err) {
+    next(err);
+  }
+});
+
+pickingRouter.get("/:id/lines/:lineId/bins", async (req, res, next) => {
+  try {
+    const client = createOdooClientForUser(req.odoo!);
+    const lineId = Number(req.params.lineId);
+    if (!Number.isInteger(lineId)) {
+      return res.status(400).json({ error: "bad_request", message: "lineId must be an integer" });
+    }
+    try {
+      res.json(await listBinsForLine(client, Number(req.params.id), lineId));
+    } catch (err) {
+      if (err instanceof InvalidBinError) {
+        return res.status(400).json({ error: "invalid_bin", message: err.message });
+      }
+      throw err;
+    }
+  } catch (err) {
+    next(err);
+  }
+});
+
+pickingRouter.post("/:id/lines/:lineId/take", async (req, res, next) => {
+  try {
+    const client = createOdooClientForUser(req.odoo!);
+    const lineId = Number(req.params.lineId);
+    const { locationId, quantity } = req.body as TakeFromBinRequest;
+    if (!Number.isInteger(lineId) || !Number.isInteger(locationId) || typeof quantity !== "number") {
+      return res.status(400).json({
+        error: "bad_request",
+        message: "lineId and locationId must be integers and quantity must be a number",
+      });
+    }
+    try {
+      const newLineId = await takeLineFromBin(client, Number(req.params.id), lineId, locationId, quantity);
+      res.json({ lineId: newLineId });
+    } catch (err) {
+      if (err instanceof InvalidBinError) {
+        return res.status(400).json({ error: "invalid_bin", message: err.message });
+      }
+      throw err;
+    }
+  } catch (err) {
+    next(err);
+  }
+});
+
+pickingRouter.post("/:id/lines/:lineId/pick-from", async (req, res, next) => {
+  try {
+    const client = createOdooClientForUser(req.odoo!);
+    const lineId = Number(req.params.lineId);
+    const { locationId, quantity } = req.body as TakeFromBinRequest;
+    if (!Number.isInteger(lineId) || !Number.isInteger(locationId) || typeof quantity !== "number") {
+      return res.status(400).json({
+        error: "bad_request",
+        message: "lineId and locationId must be integers and quantity must be a number",
+      });
+    }
+    try {
+      const pickedLineId = await pickLineFromBin(client, Number(req.params.id), lineId, locationId, quantity);
+      res.json({ lineId: pickedLineId });
+    } catch (err) {
+      if (err instanceof InvalidBinError) {
+        return res.status(400).json({ error: "invalid_bin", message: err.message });
+      }
       if (err instanceof OverRequestedQtyError) {
         return res.status(400).json({ error: "over_requested_qty", message: err.message });
       }
       throw err;
     }
-    res.json({ lineId: line.id, confirmed: true });
   } catch (err) {
     next(err);
   }
@@ -167,7 +258,14 @@ pickingRouter.post("/:id/lines/:lineId/picked", async (req, res, next) => {
         .status(400)
         .json({ error: "bad_request", message: "lineId must be an integer and picked must be a boolean" });
     }
-    await setMoveLinePicked(client, lineId, picked);
+    try {
+      await setMoveLinePicked(client, Number(req.params.id), lineId, picked);
+    } catch (err) {
+      if (err instanceof SourceScanRequiredError) {
+        return res.status(400).json({ error: "source_scan_required", message: err.message });
+      }
+      throw err;
+    }
     res.json({ lineId, picked });
   } catch (err) {
     next(err);
@@ -178,8 +276,14 @@ pickingRouter.post("/:id/validate", async (req, res, next) => {
   try {
     const client = createOdooClientForUser(req.odoo!);
     const pickingId = Number(req.params.id);
-    const result = await validatePicking(client, pickingId);
-    res.json(result);
+    try {
+      res.json(await validatePicking(client, pickingId));
+    } catch (err) {
+      if (err instanceof SourceScanRequiredError) {
+        return res.status(400).json({ error: "source_scan_required", message: err.message });
+      }
+      throw err;
+    }
   } catch (err) {
     next(err);
   }

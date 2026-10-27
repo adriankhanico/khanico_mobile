@@ -13,6 +13,7 @@ import { healthRouter, publicHealthRouter } from "./routes/health.routes.js";
 import { inventoryRouter } from "./routes/inventory.routes.js";
 import { pickingRouter } from "./routes/picking.routes.js";
 import { salesRouter } from "./routes/sales.routes.js";
+import { settingsRouter } from "./routes/settings.routes.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const clientDistDir = path.resolve(__dirname, "../../../../client/dist");
@@ -60,6 +61,7 @@ app.use("/api/dashboard", dashboardRouter);
 app.use("/api/inventory", inventoryRouter);
 app.use("/api/counts", countsRouter);
 app.use("/api/pickings", pickingRouter);
+app.use("/api/settings", settingsRouter);
 app.use("/api", salesRouter);
 
 app.use(errorHandler);
