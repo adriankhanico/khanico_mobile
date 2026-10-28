@@ -119,7 +119,7 @@ export async function mountProductHistory(root: HTMLElement, segments: string[])
   }
 
   async function loadHistory() {
-    resultsEl.innerHTML = `<p class="muted">Loading…</p>`;
+    resultsEl.innerHTML = `<p class="muted loading">Loading…</p>`;
     try {
       const params = new URLSearchParams();
       if (dateFrom) params.set("from", dateFrom);

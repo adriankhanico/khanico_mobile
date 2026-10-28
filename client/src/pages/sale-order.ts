@@ -38,7 +38,7 @@ export function mountSaleOrderRoute(root: HTMLElement, segments: string[]) {
 }
 
 async function mountSaleOrderList(root: HTMLElement) {
-  root.innerHTML = `<section class="page"><p class="muted">Loading orders…</p></section>`;
+  root.innerHTML = `<section class="page"><p class="muted loading">Loading orders…</p></section>`;
 
   let orders: SaleOrderSummary[] = [];
   try {

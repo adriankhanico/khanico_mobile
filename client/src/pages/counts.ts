@@ -72,7 +72,7 @@ async function mountCountList(root: HTMLElement) {
       <div id="count-location-status"></div>
       <div id="count-location-results" class="results"></div>
       <h4>Assigned to you</h4>
-      <div id="count-assigned" class="results"><p class="muted">Loading…</p></div>
+      <div id="count-assigned" class="results"><p class="muted loading">Loading…</p></div>
     </section>
   `;
 
@@ -193,7 +193,7 @@ interface OpenCount {
 }
 
 async function mountCountLocation(root: HTMLElement, locationId: number) {
-  root.innerHTML = `<section class="page"><p class="muted">Loading…</p></section>`;
+  root.innerHTML = `<section class="page"><p class="muted loading">Loading…</p></section>`;
 
   let data: CountLocation;
   try {

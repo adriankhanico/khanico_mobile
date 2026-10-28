@@ -88,7 +88,7 @@ function renderPickingDescription(picking: Picking, line: PickingLine): string {
 }
 
 async function loadCategoryList(root: HTMLElement) {
-  root.innerHTML = `<section class="page"><p class="muted">Loading transfer types…</p></section>`;
+  root.innerHTML = `<section class="page"><p class="muted loading">Loading transfer types…</p></section>`;
 
   let groups: PickingTypeGroup[] = [];
   try {
@@ -192,7 +192,7 @@ function filterOpenPickings(pickings: Picking[], status: PickingStatusFilter): P
 }
 
 async function loadPickingListByTypeId(root: HTMLElement, pickingTypeId: number) {
-  root.innerHTML = `<section class="page"><p class="muted">Loading…</p></section>`;
+  root.innerHTML = `<section class="page"><p class="muted loading">Loading…</p></section>`;
 
   let groups: PickingTypeGroup[] = [];
   try {
@@ -288,7 +288,7 @@ function loadPickingList(root: HTMLElement, group: PickingTypeGroup) {
         return;
       }
 
-      resultsEl.innerHTML = `<p class="muted">Loading…</p>`;
+      resultsEl.innerHTML = `<p class="muted loading">Loading…</p>`;
       try {
         currentPickings = await apiGet<Picking[]>(
           `/pickings?picking_type_id=${group.pickingTypeId}&status=${status}`
@@ -315,7 +315,7 @@ function formatDateTime(iso: string | null): string {
 }
 
 async function loadPickingDetailById(root: HTMLElement, pickingTypeId: number, pickingId: number) {
-  root.innerHTML = `<section class="page"><p class="muted">Loading…</p></section>`;
+  root.innerHTML = `<section class="page"><p class="muted loading">Loading…</p></section>`;
 
   let groups: PickingTypeGroup[] = [];
   try {
@@ -382,7 +382,7 @@ function renderStatusBanner(picking: Picking): string {
  * yet (their demand, since Odoo hasn't created move lines for them).
  */
 async function mountReadOnlyPickingDetail(root: HTMLElement, picking: Picking) {
-  root.innerHTML = `<section class="page"><p class="muted">Loading…</p></section>`;
+  root.innerHTML = `<section class="page"><p class="muted loading">Loading…</p></section>`;
 
   const notReady = NOT_READY_STATES.includes(picking.state);
   let lines: PickingLine[] = [];

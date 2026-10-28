@@ -16,7 +16,7 @@ export async function openProductInfoModal(productId: number, fallbackName: stri
     <div class="modal-panel">
       <button type="button" class="modal-close" aria-label="Close">${icon("x")}</button>
       <h3>${escapeHtml(fallbackName)}</h3>
-      <p class="muted">Loading details…</p>
+      <p class="muted loading">Loading details…</p>
     </div>
   `;
   document.body.appendChild(overlay);

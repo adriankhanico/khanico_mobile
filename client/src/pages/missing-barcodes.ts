@@ -78,7 +78,7 @@ function brandKey(p: MissingBarcodeProduct): string {
 }
 
 async function loadProducts(root: HTMLElement): Promise<MissingBarcodeProduct[] | null> {
-  root.innerHTML = `<section class="page"><p class="muted">Loading…</p></section>`;
+  root.innerHTML = `<section class="page"><p class="muted loading">Loading…</p></section>`;
   try {
     return await apiGet<MissingBarcodeProduct[]>("/inventory/missing-barcodes");
   } catch (err) {
@@ -389,7 +389,7 @@ async function mountMissingBarcodes(root: HTMLElement, brand: string | null) {
     const leftInBrand = products.filter((p) => brandKey(p) === brandKey(product)).length;
     const left =
       leftInBrand === 0
-        ? `That's every ${escapeHtml(productBrand)} product done!`
+        ? `That's every ${escapeHtml(productBrand)} product done.`
         : `${plural(leftInBrand, "product")} left in ${escapeHtml(productBrand)}`;
     feedbackEl.innerHTML = `
       <div class="barcode-saved" role="status">

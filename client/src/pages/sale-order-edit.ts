@@ -29,7 +29,7 @@ function hoseStatusLabel(status: string): string {
 }
 
 export async function mountSaleOrderEdit(root: HTMLElement, orderId: number) {
-  root.innerHTML = `<section class="page"><p class="muted">Loading order…</p></section>`;
+  root.innerHTML = `<section class="page"><p class="muted loading">Loading order…</p></section>`;
 
   let order: SaleOrderDetail;
   try {
@@ -50,8 +50,8 @@ export async function mountSaleOrderEdit(root: HTMLElement, orderId: number) {
     root.innerHTML = `
       <section class="page">
         <button id="back-btn" type="button" class="link-btn">← Back to orders</button>
-        <div class="product-card-top">
-          <h2 style="margin-bottom: 0;">${escapeHtml(order.name)}</h2>
+        <div class="product-card-top page-title-row">
+          <h2>${escapeHtml(order.name)}</h2>
           <span class="state-pill state-${escapeHtml(order.state)}">${escapeHtml(order.state)}</span>
         </div>
         <p class="muted">

@@ -32,7 +32,7 @@ function firstName(): string {
 }
 
 export async function mountDashboard(root: HTMLElement) {
-  root.innerHTML = `<section class="page"><p class="muted">Loading dashboard…</p></section>`;
+  root.innerHTML = `<section class="page"><p class="muted loading">Loading dashboard…</p></section>`;
 
   let summary: DashboardSummary | null = null;
   try {
@@ -49,7 +49,7 @@ export async function mountDashboard(root: HTMLElement) {
       <a href="#/inventory" class="scan-hero-btn">
         <span class="scan-hero-icon">${icon("scan-barcode")}</span>
         <span class="scan-hero-text">
-          <strong>Scan Barcode</strong>
+          <strong>Scan a barcode</strong>
           <span>Tap to scan or search</span>
         </span>
       </a>
@@ -57,11 +57,11 @@ export async function mountDashboard(root: HTMLElement) {
       <div class="quick-actions">
         <a href="#/inventory" class="quick-action-tile">
           <span class="quick-action-icon">${icon("search")}</span>
-          <span>Search Inventory</span>
+          <span>Search inventory</span>
         </a>
         <a href="#/sale-order/new" class="quick-action-tile">
           <span class="quick-action-icon">${icon("file-text")}</span>
-          <span>New Sale Order</span>
+          <span>New sale order</span>
         </a>
         <a href="#/picking" class="quick-action-tile">
           <span class="quick-action-icon">${icon("package")}</span>
@@ -69,7 +69,7 @@ export async function mountDashboard(root: HTMLElement) {
         </a>
         <a href="#/counts" class="quick-action-tile">
           <span class="quick-action-icon">${icon("clipboard-list")}</span>
-          <span>Stock Counts</span>
+          <span>Stock counts</span>
         </a>
       </div>
 
@@ -84,7 +84,7 @@ export async function mountDashboard(root: HTMLElement) {
 
       <div class="dashboard-recent-head">
         <h4>Recent sale orders</h4>
-        <a href="#/sale-order" class="dashboard-view-all">View All</a>
+        <a href="#/sale-order" class="dashboard-view-all">View all</a>
       </div>
       <div id="dashboard-recent-orders" class="results"></div>
     </section>
