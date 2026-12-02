@@ -128,18 +128,19 @@ export async function userHasGroup(client: OdooClient, module: string, name: str
   return count > 0;
 }
 
-const fieldChecks = new Map<string, Promise<boolean>>();
+/** Re-check now and then, so installing or upgrading a module on Odoo doesn't need an app restart. */
+const FIELD_CHECK_TTL_MS = 5 * 60 * 1000;
+const fieldChecks = new Map<string, { at: number; check: Promise<boolean> }>();
 
-/** Whether `model` has `field` on this Odoo (fields differ between Odoo versions). Cached per server process. */
+/** Whether `model` has `field` on this Odoo (fields differ between Odoo versions and installed modules). */
 export function hasField(client: OdooClient, model: string, field: string): Promise<boolean> {
   const key = `${model}.${field}`;
-  let check = fieldChecks.get(key);
-  if (!check) {
-    check = client
-      .executeKw<Record<string, unknown>>(model, "fields_get", [[field]], { attributes: ["type"] })
-      .then((fields) => field in fields);
-    check.catch(() => fieldChecks.delete(key)); // don't remember a failed check
-    fieldChecks.set(key, check);
-  }
+  const cached = fieldChecks.get(key);
+  if (cached && Date.now() - cached.at < FIELD_CHECK_TTL_MS) return cached.check;
+  const check = client
+    .executeKw<Record<string, unknown>>(model, "fields_get", [[field]], { attributes: ["type"] })
+    .then((fields) => field in fields);
+  check.catch(() => fieldChecks.delete(key)); // don't remember a failed check
+  fieldChecks.set(key, { at: Date.now(), check });
   return check;
 }
