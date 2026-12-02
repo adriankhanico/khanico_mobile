@@ -10,6 +10,7 @@ import { mountMissingBarcodesRoute } from "./pages/missing-barcodes";
 import { mountProductHistory } from "./pages/product-history";
 import { mountSaleOrderRoute } from "./pages/sale-order";
 import { mountPickingRoute } from "./pages/scan-picking";
+import { mountSettings } from "./pages/settings";
 
 const app = document.querySelector<HTMLDivElement>("#app")!;
 
@@ -60,6 +61,7 @@ const routes: { prefix: string; route: Route }[] = [
   { prefix: "product-history", route: { mount: mountProductHistory } },
   { prefix: "counts", route: { mount: mountCountsRoute } },
   { prefix: "barcodes", route: { mount: mountMissingBarcodesRoute } },
+  { prefix: "settings", route: { mount: (root) => mountSettings(root) } },
 ];
 
 function currentSegments(): string[] {

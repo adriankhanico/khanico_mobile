@@ -1,10 +1,13 @@
 import type {
   BackorderDecisionResult,
+  LocationOption,
   Picking,
   PickingLine,
   PickLocationOptions,
   PickingStatusFilter,
   PickingTypeGroup,
+  ScanResult,
+  ScanRules,
   ValidatePickingResult,
 } from "@khanico/shared";
 import { apiErrorMessage, apiGet, apiPost } from "../lib/api-client";
@@ -13,6 +16,7 @@ import { createCameraScanner, type CameraScanner } from "../lib/scanner/camera-s
 import { icon } from "../lib/icons";
 import { transferTileBody } from "../lib/transfer-tile";
 import { openProductInfoModal } from "./product-info-modal";
+import { openBinPicker, type BinPicker } from "./bin-picker-modal";
 import { partNumberHtml, splitProductDisplayName } from "../lib/part-number";
 
 /** Part number chip for a line, when Odoo's display name carries one. */
@@ -487,6 +491,7 @@ async function mountPickingDetail(root: HTMLElement, picking: Picking) {
         <button id="camera-scan-close" type="button">Close</button>
       </div>
 
+      <div id="bin-chip"></div>
       <div id="scan-status"></div>
       <div id="picking-lines" class="order-lines"></div>
 
@@ -505,15 +510,36 @@ async function mountPickingDetail(root: HTMLElement, picking: Picking) {
   const video = root.querySelector<HTMLVideoElement>("#camera-video")!;
   const cameraToggle = root.querySelector<HTMLButtonElement>("#camera-scan-toggle")!;
   const cameraClose = root.querySelector<HTMLButtonElement>("#camera-scan-close")!;
+  const binChip = root.querySelector<HTMLDivElement>("#bin-chip")!;
 
   backBtn.addEventListener("click", () => {
     hidScanner.detach();
+    binPicker?.close();
     history.back();
   });
 
   let currentLines: PickingLine[] = [];
   const invalidLineIds = new Set<number>();
   const pendingQtyByLineId = new Map<number, number>();
+  /** The shelf last scanned: products scanned next are picked from it. */
+  let currentBin: LocationOption | null = null;
+  let binPicker: BinPicker | null = null;
+  let scanRules: ScanRules = { sourceScanRequired: false };
+
+  function renderBinChip() {
+    binChip.innerHTML = currentBin
+      ? `<div class="bin-chip">
+          <span>Picking from <strong>${escapeHtml(currentBin.name)}</strong></span>
+          <button type="button" id="clear-bin" aria-label="Stop picking from this bin">${icon("x")}</button>
+        </div>`
+      : scanRules.sourceScanRequired
+        ? `<div class="bin-chip bin-chip-required">Scan the shelf, then the product, for every item — or tap an item's tick and choose its shelf.</div>`
+        : "";
+    binChip.querySelector<HTMLButtonElement>("#clear-bin")?.addEventListener("click", () => {
+      currentBin = null;
+      renderBinChip();
+    });
+  }
 
   async function refreshLines() {
     currentLines = await apiGet<PickingLine[]>(`/pickings/${picking.id}/lines`);
@@ -546,9 +572,10 @@ async function mountPickingDetail(root: HTMLElement, picking: Picking) {
                 }
                 ${renderPickingDescription(picking, line)}
                 <div class="muted line-sl">SL ${escapeHtml(line.productSl ?? "—")}</div>
-                <div class="muted line-locations">${escapeHtml(line.locationName)} → ${escapeHtml(
-          line.locationDestName
-        )}</div>
+                <button type="button" class="line-locations line-bin-btn" data-bin-line-id="${line.id}">
+                  From <strong>${escapeHtml(line.locationName)}</strong> → ${escapeHtml(line.locationDestName)}
+                  <span class="line-bin-change">Change</span>
+                </button>
                 ${
                   line.pickStatus
                     ? `<span class="pick-status ${line.needsLocation ? "needs-location" : ""}">${escapeHtml(line.pickStatus)}</span>`
@@ -601,6 +628,12 @@ async function mountPickingDetail(root: HTMLElement, picking: Picking) {
       });
     });
 
+    linesEl.querySelectorAll<HTMLButtonElement>("[data-bin-line-id]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        openLineBinPicker(currentLines.find((l) => l.id === Number(btn.dataset.binLineId))!, "move");
+      });
+    });
+
     linesEl.querySelectorAll<HTMLInputElement>("[data-qty-line-id]").forEach((input) => {
       input.addEventListener("change", async () => {
         const lineId = Number(input.dataset.qtyLineId);
@@ -640,6 +673,11 @@ async function mountPickingDetail(root: HTMLElement, picking: Picking) {
         const lineId = Number(btn.dataset.togglePickedId);
         const line = currentLines.find((l) => l.id === lineId);
         if (!line) return;
+        // A shelf is required for every product: picking by hand means saying which shelf it came from.
+        if (scanRules.sourceScanRequired && !line.picked) {
+          openLineBinPicker(line, "pick");
+          return;
+        }
         const nextPicked = !line.picked;
         try {
           await apiPost(`/pickings/${picking.id}/lines/${lineId}/picked`, { picked: nextPicked });
@@ -715,12 +753,44 @@ async function mountPickingDetail(root: HTMLElement, picking: Picking) {
     });
   }
 
+  function openLineBinPicker(line: PickingLine, mode: "move" | "pick") {
+    binPicker = openBinPicker(
+      picking.id,
+      line,
+      mode,
+      async (message) => {
+        scanStatus.innerHTML = `<span class="success">${escapeHtml(message)}</span>`;
+        await refreshLines();
+      },
+      () => {
+        binPicker = null;
+      }
+    );
+  }
+
   async function scanBarcode(barcode: string) {
+    if (binPicker) {
+      binPicker.handleScan(barcode);
+      return;
+    }
     scanStatus.textContent = "Scanning…";
     try {
-      await apiPost(`/pickings/${picking.id}/scan`, { barcode });
-      scanStatus.innerHTML = `<span class="success">Confirmed ${escapeHtml(barcode)}</span>`;
+      const result = await apiPost<ScanResult>(`/pickings/${picking.id}/scan`, {
+        barcode,
+        locationId: currentBin?.id,
+      });
       scanInput.value = "";
+      if (result.kind === "location") {
+        currentBin = result.location;
+        renderBinChip();
+        scanStatus.innerHTML = `<span class="success">Bin ${escapeHtml(result.location.name)}. Now scan products.</span>`;
+        return;
+      }
+      scanStatus.innerHTML = `<span class="success">${escapeHtml(result.message ?? `Confirmed ${barcode}`)}</span>`;
+      if (scanRules.sourceScanRequired) {
+        currentBin = null;
+        renderBinChip();
+      }
       await refreshLines();
     } catch (err) {
       scanStatus.innerHTML = `<span class="error">${escapeHtml(
@@ -819,6 +889,7 @@ async function mountPickingDetail(root: HTMLElement, picking: Picking) {
 
   function showCompleted(backorderName: string | null) {
     hidScanner.detach();
+    binPicker?.close();
     closeCamera();
 
     scanInput.disabled = true;
@@ -886,6 +957,8 @@ async function mountPickingDetail(root: HTMLElement, picking: Picking) {
     }
   }
 
+  scanRules = await apiGet<ScanRules>(`/pickings/${picking.id}/scan-rules`).catch(() => scanRules);
+  renderBinChip();
   await refreshLines();
   scanInput.focus();
 }

@@ -39,6 +39,10 @@ cd /opt/khanico-mobile
 docker compose up -d                   # no --build needed, env vars aren't baked into the image
 ```
 
+Settings changed on the app's admin **Settings** page are saved to
+`/app/data/settings.json` in the `app_data` Docker volume, so they survive
+rebuilds. Don't delete that volume.
+
 Restarting the container (either path) logs everyone out — sessions are
 in-memory, see Notes below.
 

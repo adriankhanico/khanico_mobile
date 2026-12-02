@@ -269,6 +269,43 @@ export interface MissingBarcodeProduct {
 export interface ScanRequest {
   barcode: string;
   qty?: number;
+  /** The bin last scanned: a product scanned after it is picked from this bin. */
+  locationId?: number;
+}
+
+/** What a scan on a transfer matched: a bin under the transfer's source location, or a line it confirmed. */
+export type ScanResult =
+  | { kind: "location"; location: LocationOption }
+  | { kind: "product"; lineId: number; message: string | null };
+
+/** How picking works on a transfer's operation type. */
+export interface ScanRules {
+  /** The shelf must be confirmed for every product (switched on per operation type on the Settings page). */
+  sourceScanRequired: boolean;
+}
+
+/** An operation type as listed on the Settings page. */
+export interface OperationTypeSetting {
+  id: number;
+  name: string;
+  warehouseName: string | null;
+  sourceScanRequired: boolean;
+}
+
+/** A bin a transfer line can be picked from, with how much of the product is free to take there. */
+export interface BinOption {
+  locationId: number;
+  locationName: string;
+  barcode: string | null;
+  availableQty: number;
+  /** The bin the line is picked from now. */
+  isCurrent: boolean;
+}
+
+/** Pick some or all of a line's quantity from another bin. */
+export interface TakeFromBinRequest {
+  locationId: number;
+  quantity: number;
 }
 
 export interface ValidatePickingResult {
