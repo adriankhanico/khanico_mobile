@@ -119,9 +119,27 @@ export async function userHasGroup(client: OdooClient, module: string, name: str
     ["res_id"]
   );
   if (dataRows.length === 0) return false;
+  // Odoo 18+ renamed res.users.groups_id to group_ids
+  const groupsField = (await hasField(client, "res.users", "group_ids")) ? "group_ids" : "groups_id";
   const count = await client.searchCount("res.users", [
     ["id", "=", client.uid],
-    ["groups_id", "in", [dataRows[0].res_id]],
+    [groupsField, "in", [dataRows[0].res_id]],
   ]);
   return count > 0;
+}
+
+const fieldChecks = new Map<string, Promise<boolean>>();
+
+/** Whether `model` has `field` on this Odoo (fields differ between Odoo versions). Cached per server process. */
+export function hasField(client: OdooClient, model: string, field: string): Promise<boolean> {
+  const key = `${model}.${field}`;
+  let check = fieldChecks.get(key);
+  if (!check) {
+    check = client
+      .executeKw<Record<string, unknown>>(model, "fields_get", [[field]], { attributes: ["type"] })
+      .then((fields) => field in fields);
+    check.catch(() => fieldChecks.delete(key)); // don't remember a failed check
+    fieldChecks.set(key, check);
+  }
+  return check;
 }

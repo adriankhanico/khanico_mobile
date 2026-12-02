@@ -1238,6 +1238,55 @@ a.result-row {
   color: var(--red);
 }
 
+/* khanico_pick_main_first: short in / not from Main */
+.pick-warning {
+  margin-bottom: 0.75rem;
+  padding: 0.75rem;
+  border-radius: 10px;
+  background: var(--amber-bg);
+  color: var(--amber-ink);
+  font-size: 0.85rem;
+  font-weight: 600;
+}
+
+.pick-status {
+  display: inline-block;
+  margin-top: 0.35rem;
+  padding: 0.1rem 0.5rem;
+  border-radius: 999px;
+  background: var(--amber-bg);
+  color: var(--amber-ink);
+  font-size: 0.75rem;
+  font-weight: 700;
+}
+
+.pick-status.needs-location {
+  background: var(--red-bg);
+  color: var(--red);
+}
+
+.pick-select-location {
+  display: block;
+  margin-top: 0.5rem;
+}
+
+.pick-location-panel {
+  display: grid;
+  gap: 0.5rem;
+  margin-top: 0.5rem;
+  font-size: 0.85rem;
+}
+
+.pick-location-panel label {
+  display: grid;
+  gap: 0.25rem;
+}
+
+.pick-location-panel select {
+  width: 100%;
+  min-height: 2.5rem;
+}
+
 .picking-line-row {
   display: flex;
   justify-content: space-between;

@@ -5,6 +5,8 @@ import {
   confirmMoveLine,
   findMoveLineByBarcode,
   getPicking,
+  getPickLocationOptions,
+  selectPickLocation,
   getPickingDemandLines,
   getPickingLines,
   getPickingTypeSettings,
@@ -157,6 +159,40 @@ pickingRouter.post("/:id/lines/:lineId/quantity", async (req, res, next) => {
   }
 });
 
+pickingRouter.get("/:id/lines/:lineId/location-options", async (req, res, next) => {
+  try {
+    const client = createOdooClientForUser(req.odoo!);
+    const lineId = Number(req.params.lineId);
+    if (!Number.isInteger(lineId)) {
+      return res.status(400).json({ error: "bad_request", message: "lineId must be an integer" });
+    }
+    const options = await getPickLocationOptions(client, Number(req.params.id), lineId);
+    if (!options) return res.status(404).json({ error: "not_found", message: "Line not found on this transfer" });
+    res.json(options);
+  } catch (err) {
+    next(err);
+  }
+});
+
+pickingRouter.post("/:id/lines/:lineId/select-location", async (req, res, next) => {
+  try {
+    const client = createOdooClientForUser(req.odoo!);
+    const lineId = Number(req.params.lineId);
+    const { locationId, quantity } = req.body as { locationId: number; quantity: number };
+    if (!Number.isInteger(lineId) || !Number.isInteger(locationId) || typeof quantity !== "number" || !(quantity > 0)) {
+      return res.status(400).json({
+        error: "bad_request",
+        message: "lineId and locationId must be integers and quantity must be a positive number",
+      });
+    }
+    const done = await selectPickLocation(client, Number(req.params.id), lineId, locationId, quantity);
+    if (!done) return res.status(404).json({ error: "not_found", message: "Line not found on this transfer" });
+    res.json({ lineId, locationId, quantity });
+  } catch (err) {
+    next(err);
+  }
+});
+
 pickingRouter.post("/:id/lines/:lineId/picked", async (req, res, next) => {
   try {
     const client = createOdooClientForUser(req.odoo!);
@@ -178,7 +214,7 @@ pickingRouter.post("/:id/validate", async (req, res, next) => {
   try {
     const client = createOdooClientForUser(req.odoo!);
     const pickingId = Number(req.params.id);
-    const result = await validatePicking(client, pickingId);
+    const result = await validatePicking(client, pickingId, req.body?.locationsConfirmed === true);
     res.json(result);
   } catch (err) {
     next(err);

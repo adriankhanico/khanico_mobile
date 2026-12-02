@@ -2,12 +2,13 @@ import type {
   BackorderDecisionResult,
   Picking,
   PickingLine,
+  PickLocationOptions,
   PickingStatusFilter,
   PickingTypeGroup,
   PickingTypeSettings,
   ValidatePickingResult,
 } from "@khanico/shared";
-import type { OdooClient } from "./client.js";
+import { hasField, type OdooClient } from "./client.js";
 
 const STATUS_FILTER_STATES: Record<Exclude<PickingStatusFilter, "all">, string[]> = {
   pending: ["assigned", "confirmed", "waiting"],
@@ -67,14 +68,18 @@ interface AllowedScope {
  * applied explicitly here on every picking query.
  */
 async function getAllowedScope(client: OdooClient): Promise<AllowedScope> {
+  // Ventor 19 renamed allowed_picking_type_ids to allowed_operation_type_ids
+  const typesField = (await hasField(client, "res.users", "allowed_operation_type_ids"))
+    ? "allowed_operation_type_ids"
+    : "allowed_picking_type_ids";
   const rows = await client.searchRead(
     "res.users",
     [["id", "=", client.uid]],
-    ["allowed_picking_type_ids", "allowed_warehouse_ids"]
+    [typesField, "allowed_warehouse_ids"]
   );
   const user = rows[0];
   return {
-    pickingTypeIds: user?.allowed_picking_type_ids?.length ? user.allowed_picking_type_ids : null,
+    pickingTypeIds: user?.[typesField]?.length ? user[typesField] : null,
     warehouseIds: user?.allowed_warehouse_ids?.length ? user.allowed_warehouse_ids : null,
   };
 }
@@ -312,16 +317,25 @@ export async function getPickingLines(client: OdooClient, pickingId: number): Pr
   const moveIds = [...new Set(rows.map((row) => row.move_id[0]))];
   const demandByMoveId = new Map<number, number>();
   const pickingDescriptionByMoveId = new Map<number, string | null>();
+  const pickStatusByMoveId = new Map<number, { pickStatus: string | null; needsLocation: boolean }>();
   let purchaseDescriptionByMoveId = new Map<number, string | null>();
   if (moveIds.length > 0) {
+    const pickMainFirst = await hasField(client, "stock.move", "khanico_pick_from");
     const moveRows = await client.searchRead("stock.move", [["id", "in", moveIds]], [
       "id",
       "product_uom_qty",
       ...CHAIN_MOVE_FIELDS,
+      ...(pickMainFirst ? ["khanico_pick_from", "khanico_needs_location"] : []),
     ]);
     for (const row of moveRows) {
       demandByMoveId.set(row.id, row.product_uom_qty);
       pickingDescriptionByMoveId.set(row.id, row.description_picking || null);
+      if (pickMainFirst) {
+        pickStatusByMoveId.set(row.id, {
+          pickStatus: row.khanico_pick_from || null,
+          needsLocation: Boolean(row.khanico_needs_location),
+        });
+      }
     }
     purchaseDescriptionByMoveId = await getPurchaseDescriptions(client, moveRows);
   }
@@ -356,6 +370,7 @@ export async function getPickingLines(client: OdooClient, pickingId: number): Pr
     locationName: row.location_id[1],
     locationDestId: row.location_dest_id[0],
     locationDestName: row.location_dest_id[1],
+    ...pickStatusByMoveId.get(row.move_id[0]),
   }));
 }
 
@@ -505,13 +520,72 @@ function isBackorderWizardAction(value: unknown): value is BackorderWizardAction
   );
 }
 
+/** The move behind a line, or null if the line isn't on this picking. */
+async function moveIdForLine(client: OdooClient, pickingId: number, lineId: number): Promise<number | null> {
+  const rows = await client.searchRead(
+    "stock.move.line",
+    [
+      ["id", "=", lineId],
+      ["picking_id", "=", pickingId],
+    ],
+    ["move_id"]
+  );
+  return rows[0]?.move_id ? rows[0].move_id[0] : null;
+}
+
+/** khanico_pick_main_first: the shortfall and other locations with stock. Null if the line isn't on this picking. */
+export async function getPickLocationOptions(
+  client: OdooClient,
+  pickingId: number,
+  lineId: number
+): Promise<PickLocationOptions | null> {
+  const moveId = await moveIdForLine(client, pickingId, lineId);
+  if (moveId === null) return null;
+  return client.executeKw<PickLocationOptions>("stock.move", "khanico_location_options", [[moveId]]);
+}
+
+/** Reserves `quantity` (move's unit) from `locationId` through the module's wizard, which checks the location. */
+export async function selectPickLocation(
+  client: OdooClient,
+  pickingId: number,
+  lineId: number,
+  locationId: number,
+  quantity: number
+): Promise<boolean> {
+  const moveId = await moveIdForLine(client, pickingId, lineId);
+  if (moveId === null) return false;
+  const wizardId = await client.executeKw<number>("khanico.pick.location.select", "create", [
+    { move_id: moveId, location_id: locationId, quantity },
+  ]);
+  await client.executeKw("khanico.pick.location.select", "action_reserve", [[wizardId]]);
+  return true;
+}
+
+function isLocationCheckAction(value: unknown): value is { context?: { default_product_names?: string } } {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    (value as any).res_model === "khanico.pick.location.confirm"
+  );
+}
+
 export async function validatePicking(
   client: OdooClient,
-  pickingId: number
+  pickingId: number,
+  locationsConfirmed = false
 ): Promise<ValidatePickingResult> {
-  const result = await client.executeKw<unknown>("stock.picking", "button_validate", [[pickingId]]);
+  const result = await client.executeKw<unknown>(
+    "stock.picking",
+    "button_validate",
+    [[pickingId]],
+    locationsConfirmed ? { context: { khanico_locations_confirmed: true } } : {}
+  );
   if (result === true) {
     return { validated: true, backorder: null };
+  }
+
+  if (isLocationCheckAction(result)) {
+    return { validated: false, backorder: null, locationCheck: { products: result.context?.default_product_names ?? "" } };
   }
 
   if (isBackorderWizardAction(result)) {
@@ -539,6 +613,8 @@ export async function resolveBackorder(
       button_validate_picking_ids: [pickingId],
       default_show_transfers: false,
       default_pick_ids: [[4, pickingId]],
+      // The backorder wizard re-runs button_validate; the location check was already passed to get here.
+      khanico_locations_confirmed: true,
     },
   });
 

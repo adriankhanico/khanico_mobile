@@ -38,7 +38,8 @@ authRouter.post("/login", loginLimiter, async (req, res) => {
       isAdmin,
     };
     res.json({ uid, login, name, isAdmin });
-  } catch {
+  } catch (err) {
+    console.error(`Login failed for ${login}:`, (err as Error).message);
     res.status(401).json({ error: "invalid_credentials", message: "Invalid Odoo username or password" });
   }
 });

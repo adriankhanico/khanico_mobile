@@ -2,6 +2,7 @@ import type {
   BackorderDecisionResult,
   Picking,
   PickingLine,
+  PickLocationOptions,
   PickingStatusFilter,
   PickingTypeGroup,
   ValidatePickingResult,
@@ -44,6 +45,22 @@ export function mountPickingRoute(root: HTMLElement, segments: string[]) {
 /** Completed/cancelled transfers show when they finished; anything still open shows its scheduled date. */
 function pickingDisplayDate(p: Picking): string | null {
   return p.dateDone ?? p.scheduledDate;
+}
+
+/** Warning above the lines when khanico_pick_main_first flags products as short in / not from Main. */
+function renderPickMainFirstBanner(lines: PickingLine[]): string {
+  const count = (filter: (l: PickingLine) => boolean) => new Set(lines.filter(filter).map((l) => l.productId)).size;
+  const toSelect = count((l) => Boolean(l.needsLocation));
+  if (toSelect > 0) {
+    return `<div class="pick-warning">${toSelect} product${toSelect === 1 ? " is" : "s are"} short in Main.
+      Tap "Select location" on the line to choose where the rest comes from before validating.</div>`;
+  }
+  const notMain = count((l) => Boolean(l.pickStatus));
+  if (notMain > 0) {
+    return `<div class="pick-warning">${notMain} product${notMain === 1 ? " is" : "s are"} not (fully) in Main.
+      Check the locations on ${notMain === 1 ? "that line" : "those lines"} before picking.</div>`;
+  }
+  return "";
 }
 
 /** Transfer detail header: source document, partner, date, and source → destination location. */
@@ -510,7 +527,7 @@ async function mountPickingDetail(root: HTMLElement, picking: Picking) {
   }
 
   function renderLines() {
-    linesEl.innerHTML = currentLines
+    linesEl.innerHTML = renderPickMainFirstBanner(currentLines) + currentLines
       .map((line) => {
         const isInvalid = invalidLineIds.has(line.id);
         const displayQty = pendingQtyByLineId.get(line.id) ?? line.quantity;
@@ -532,6 +549,19 @@ async function mountPickingDetail(root: HTMLElement, picking: Picking) {
                 <div class="muted line-locations">${escapeHtml(line.locationName)} → ${escapeHtml(
           line.locationDestName
         )}</div>
+                ${
+                  line.pickStatus
+                    ? `<span class="pick-status ${line.needsLocation ? "needs-location" : ""}">${escapeHtml(line.pickStatus)}</span>`
+                    : ""
+                }
+                ${
+                  line.needsLocation
+                    ? `<button type="button" class="btn-secondary pick-select-location" data-select-location-id="${line.id}">
+                        Select location
+                      </button>
+                      <div class="pick-location-panel" data-location-panel="${line.id}" hidden></div>`
+                    : ""
+                }
               </div>
               <button
                 type="button"
@@ -601,6 +631,10 @@ async function mountPickingDetail(root: HTMLElement, picking: Picking) {
       });
     });
 
+    linesEl.querySelectorAll<HTMLButtonElement>("[data-select-location-id]").forEach((btn) => {
+      btn.addEventListener("click", () => openLocationPanel(Number(btn.dataset.selectLocationId), btn));
+    });
+
     linesEl.querySelectorAll<HTMLButtonElement>("[data-toggle-picked-id]").forEach((btn) => {
       btn.addEventListener("click", async () => {
         const lineId = Number(btn.dataset.togglePickedId);
@@ -617,6 +651,67 @@ async function mountPickingDetail(root: HTMLElement, picking: Picking) {
           )}</span>`;
         }
       });
+    });
+  }
+
+  /** Pick Main First: choose where a line short in Main takes the rest from. */
+  async function openLocationPanel(lineId: number, openBtn: HTMLButtonElement) {
+    const panel = linesEl.querySelector<HTMLDivElement>(`[data-location-panel="${lineId}"]`)!;
+    openBtn.hidden = true;
+    panel.hidden = false;
+    panel.textContent = "Loading locations…";
+    let options: PickLocationOptions;
+    try {
+      options = await apiGet<PickLocationOptions>(`/pickings/${picking.id}/lines/${lineId}/location-options`);
+    } catch (err) {
+      panel.innerHTML = `<span class="error">${escapeHtml(apiErrorMessage(err, "Failed to load locations."))}</span>`;
+      openBtn.hidden = false;
+      return;
+    }
+    if (options.locations.length === 0) {
+      panel.innerHTML = `<span class="error">No other location has this product available.</span>`;
+      openBtn.hidden = false;
+      return;
+    }
+    const uom = escapeHtml(options.uom);
+    panel.innerHTML = `
+      <label>Take the remaining ${options.shortfall} ${uom} from
+        <select data-location-select>
+          ${options.locations
+            .map((loc) => `<option value="${loc.id}">${escapeHtml(loc.name)} (${loc.quantity} ${uom} available)</option>`)
+            .join("")}
+        </select>
+      </label>
+      <label>Quantity
+        <input type="number" class="qty-input" data-location-qty min="0" step="any" value="${options.shortfall}" />
+      </label>
+      <div class="backorder-actions">
+        <button type="button" class="btn-primary" data-location-take>Take from this location</button>
+        <button type="button" class="btn-secondary" data-location-cancel>Cancel</button>
+      </div>
+      <div data-location-error></div>
+    `;
+    panel.querySelector("[data-location-cancel]")!.addEventListener("click", () => {
+      panel.hidden = true;
+      openBtn.hidden = false;
+    });
+    const takeBtn = panel.querySelector<HTMLButtonElement>("[data-location-take]")!;
+    takeBtn.addEventListener("click", async () => {
+      const locationId = Number(panel.querySelector<HTMLSelectElement>("[data-location-select]")!.value);
+      const quantity = Number(panel.querySelector<HTMLInputElement>("[data-location-qty]")!.value);
+      const errorEl = panel.querySelector<HTMLDivElement>("[data-location-error]")!;
+      if (!(quantity > 0)) {
+        errorEl.innerHTML = `<span class="error">Enter a quantity to take.</span>`;
+        return;
+      }
+      takeBtn.disabled = true;
+      try {
+        await apiPost(`/pickings/${picking.id}/lines/${lineId}/select-location`, { locationId, quantity });
+        await refreshLines();
+      } catch (err) {
+        errorEl.innerHTML = `<span class="error">${escapeHtml(apiErrorMessage(err, "Failed to reserve."))}</span>`;
+        takeBtn.disabled = false;
+      }
     });
   }
 
@@ -672,14 +767,19 @@ async function mountPickingDetail(root: HTMLElement, picking: Picking) {
   const hidScanner = new HidScanner({ onScan: scanBarcode });
   hidScanner.attach();
 
-  validateBtn.addEventListener("click", async () => {
+  validateBtn.addEventListener("click", () => validate(false));
+
+  async function validate(locationsConfirmed: boolean) {
     if (invalidLineIds.size > 0) return;
     validateBtn.disabled = true;
     validateStatus.textContent = "Validating…";
     try {
-      const result = await apiPost<ValidatePickingResult>(`/pickings/${picking.id}/validate`, {});
+      const result = await apiPost<ValidatePickingResult>(`/pickings/${picking.id}/validate`, { locationsConfirmed });
       if (result.validated) {
         showCompleted(null);
+      } else if (result.locationCheck) {
+        updateValidateEnabled();
+        renderLocationCheckPrompt(result.locationCheck.products);
       } else if (result.backorder) {
         updateValidateEnabled();
         renderBackorderPrompt(result.backorder.wizardId);
@@ -693,7 +793,29 @@ async function mountPickingDetail(root: HTMLElement, picking: Picking) {
       )}</span>`;
       updateValidateEnabled();
     }
-  });
+  }
+
+  function renderLocationCheckPrompt(products: string) {
+    validateStatus.innerHTML = `
+      <div class="backorder-prompt">
+        <p>
+          These products are picked from more than one location, or not (fully) from Main.
+          Double-check the locations before validating:
+          <strong>${escapeHtml(products)}</strong>
+        </p>
+        <div class="backorder-actions">
+          <button type="button" id="locations-checked-btn" class="btn-primary">Locations checked, validate</button>
+          <button type="button" id="locations-back-btn" class="btn-secondary">Go back</button>
+        </div>
+      </div>
+    `;
+    validateStatus.querySelector<HTMLButtonElement>("#locations-checked-btn")!.addEventListener("click", () =>
+      validate(true)
+    );
+    validateStatus.querySelector<HTMLButtonElement>("#locations-back-btn")!.addEventListener("click", () => {
+      validateStatus.innerHTML = "";
+    });
+  }
 
   function showCompleted(backorderName: string | null) {
     hidScanner.detach();

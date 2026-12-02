@@ -46,6 +46,17 @@ export interface PickingLine {
   locationName: string;
   locationDestId: number;
   locationDestName: string;
+  /** khanico_pick_main_first status, e.g. "Select a location" / "Partly in Main"; null when fully from Main or not installed. */
+  pickStatus?: string | null;
+  /** Short in Main with stock elsewhere: Odoo blocks validation until a location is selected. */
+  needsLocation?: boolean;
+}
+
+/** Where a line short in Main can take the rest from (khanico_pick_main_first), in the move's unit. */
+export interface PickLocationOptions {
+  shortfall: number;
+  uom: string;
+  locations: { id: number; name: string; quantity: number }[];
 }
 
 export interface Picking {
@@ -265,6 +276,13 @@ export interface ValidatePickingResult {
   /** Present when Odoo needs a backorder decision before the picking can complete. */
   backorder: {
     wizardId: number;
+  } | null;
+  /**
+   * Present when Odoo (khanico_pick_main_first) wants the picker to double-check locations
+   * because stock is split or not (fully) from Main. Validate again with locationsConfirmed.
+   */
+  locationCheck?: {
+    products: string;
   } | null;
 }
 

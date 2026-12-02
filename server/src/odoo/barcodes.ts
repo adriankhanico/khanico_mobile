@@ -1,5 +1,5 @@
 import type { MissingBarcodeProduct } from "@khanico/shared";
-import type { OdooClient } from "./client.js";
+import { hasField, type OdooClient } from "./client.js";
 import { hasMultiBarcode } from "./multi-barcode.js";
 
 /**
@@ -9,7 +9,6 @@ import { hasMultiBarcode } from "./multi-barcode.js";
  */
 const MISSING_BARCODE_DOMAIN = [
   ["barcode", "=", false],
-  ["type", "=", "product"],
   [
     "stock_quant_ids",
     "any",
@@ -25,7 +24,12 @@ const BRAND_FIELD = "product_brand_id";
 
 /** A product with an additional barcode (khanico_multi_barcode) isn't missing one. */
 async function missingBarcodeDomain(client: OdooClient): Promise<unknown[]> {
-  return (await hasMultiBarcode(client)) ? [...MISSING_BARCODE_DOMAIN, ["barcode_ids", "=", false]] : MISSING_BARCODE_DOMAIN;
+  // Odoo 18+ dropped type "product" for the is_storable flag
+  const storable = (await hasField(client, "product.product", "is_storable"))
+    ? ["is_storable", "=", true]
+    : ["type", "=", "product"];
+  const domain = [...MISSING_BARCODE_DOMAIN, storable];
+  return (await hasMultiBarcode(client)) ? [...domain, ["barcode_ids", "=", false]] : domain;
 }
 
 export async function countProductsMissingBarcode(client: OdooClient): Promise<number> {
