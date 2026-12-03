@@ -1,5 +1,5 @@
 import "./styles/app.css";
-import { apiGet, apiPost, setCurrentUserIsAdmin, setCurrentUserName } from "./lib/api-client";
+import { apiGet, apiPost, isCountsOnly, setCurrentUserCountsOnly, setCurrentUserIsAdmin, setCurrentUserName } from "./lib/api-client";
 import { mountAppMenu } from "./lib/app-menu";
 import { icon } from "./lib/icons";
 import { mountCountsRoute } from "./pages/counts";
@@ -79,8 +79,13 @@ function render() {
     mountLogin(app);
     return;
   }
+  // A Stock Counter only has the counts pages; the server refuses everything else anyway
+  if (isCountsOnly() && prefix !== "counts") {
+    window.location.hash = "/counts";
+    return;
+  }
   document.querySelector<HTMLElement>(".app-header")?.classList.remove("hidden");
-  document.querySelector<HTMLElement>(".bottom-nav")?.classList.remove("hidden");
+  document.querySelector<HTMLElement>(".bottom-nav")?.classList.toggle("hidden", isCountsOnly());
 
   const match = routes.find((r) => r.prefix === prefix) ?? routes[0];
   match.route.mount(app, rest);
@@ -152,8 +157,11 @@ async function boot() {
 
   const onLoginRoute = currentSegments()[0] === "login";
   try {
-    const me = await apiGet<{ uid: number; login: string; name: string; isAdmin: boolean }>("/auth/me");
+    const me = await apiGet<{ uid: number; login: string; name: string; isAdmin: boolean; countsOnly: boolean }>(
+      "/auth/me"
+    );
     setCurrentUserIsAdmin(me.isAdmin);
+    setCurrentUserCountsOnly(me.countsOnly);
     setCurrentUserName(me.name);
     if (onLoginRoute) {
       window.location.hash = "/dashboard";

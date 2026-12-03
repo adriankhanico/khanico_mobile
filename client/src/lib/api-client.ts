@@ -106,6 +106,17 @@ export function isAdmin(): boolean {
   return currentUserIsAdmin;
 }
 
+/** Set once at boot from GET /auth/me: a Stock Counter without Inventory rights sees only their counts. */
+let currentUserCountsOnly = false;
+
+export function setCurrentUserCountsOnly(value: boolean): void {
+  currentUserCountsOnly = value;
+}
+
+export function isCountsOnly(): boolean {
+  return currentUserCountsOnly;
+}
+
 /** Set once at boot from GET /auth/me; the logged-in user's Odoo display name (res.users.name). */
 let currentUserName = "";
 

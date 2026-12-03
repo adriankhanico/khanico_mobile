@@ -47,7 +47,7 @@ countsRouter.post("/", async (req, res, next) => {
       });
     }
     try {
-      const line = await setCount(client, { locationId, productId, quantId, countedQty });
+      const line = await setCount(client, { locationId, productId, quantId, countedQty }, req.odooCountsOnly);
       res.json(line);
     } catch (err) {
       if (err instanceof InvalidCountError) {

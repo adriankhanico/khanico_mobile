@@ -109,23 +109,13 @@ export async function isOdooAdmin(client: OdooClient): Promise<boolean> {
 
 /** Whether the logged-in user is in the group with this XML id (module.name); false if the group doesn't exist. */
 export async function userHasGroup(client: OdooClient, module: string, name: string): Promise<boolean> {
-  const dataRows = await client.searchRead(
-    "ir.model.data",
-    [
-      ["module", "=", module],
-      ["name", "=", name],
-      ["model", "=", "res.groups"],
-    ],
-    ["res_id"]
-  );
-  if (dataRows.length === 0) return false;
-  // Odoo 18+ renamed res.users.groups_id to group_ids
-  const groupsField = (await hasField(client, "res.users", "group_ids")) ? "group_ids" : "groups_id";
-  const count = await client.searchCount("res.users", [
-    ["id", "=", client.uid],
-    [groupsField, "in", [dataRows[0].res_id]],
-  ]);
-  return count > 0;
+  // Odoo's own check: ordinary users can't read ir.model.data on Odoo 19, so don't look the group up ourselves
+  try {
+    return Boolean(await client.executeKw<boolean>("res.users", "has_group", [[client.uid], `${module}.${name}`]));
+  } catch (err) {
+    if (err instanceof Error && /not found|External ID/i.test(err.message)) return false; // that module isn't installed
+    throw err;
+  }
 }
 
 /** Re-check now and then, so installing or upgrading a module on Odoo doesn't need an app restart. */

@@ -10,6 +10,8 @@ declare module "express-session" {
       db: string;
       lastUsedAt: string;
       isAdmin: boolean;
+      /** Stock Counter without Inventory rights: the app only offers their assigned counts. */
+      countsOnly?: boolean;
     };
   }
 }

@@ -1,6 +1,6 @@
 import { Router } from "express";
 import rateLimit from "express-rate-limit";
-import { authenticateOdoo, createOdooClientForUser, isOdooAdmin } from "../odoo/client.js";
+import { authenticateOdoo, createOdooClientForUser, isOdooAdmin, userHasGroup } from "../odoo/client.js";
 import { config } from "../config.js";
 
 export const authRouter = Router();
@@ -23,11 +23,14 @@ authRouter.post("/login", loginLimiter, async (req, res) => {
   try {
     const uid = await authenticateOdoo(config.odoo.db, login, password);
     const client = createOdooClientForUser({ uid, password, db: config.odoo.db });
-    const [isAdmin, userRows] = await Promise.all([
+    const [isAdmin, userRows, isCounter, isStockUser] = await Promise.all([
       isOdooAdmin(client),
       client.searchRead("res.users", [["id", "=", uid]], ["name"]),
+      userHasGroup(client, "khanico_stock_counter", "group_stock_counter"),
+      userHasGroup(client, "stock", "group_stock_user"),
     ]);
     const name = userRows[0]?.name ?? login;
+    const countsOnly = isCounter && !isStockUser;
     req.session.odoo = {
       uid,
       login,
@@ -36,8 +39,9 @@ authRouter.post("/login", loginLimiter, async (req, res) => {
       db: config.odoo.db,
       lastUsedAt: new Date().toISOString(),
       isAdmin,
+      countsOnly,
     };
-    res.json({ uid, login, name, isAdmin });
+    res.json({ uid, login, name, isAdmin, countsOnly });
   } catch (err) {
     console.error(`Login failed for ${login}:`, (err as Error).message);
     res.status(401).json({ error: "invalid_credentials", message: "Invalid Odoo username or password" });
@@ -56,6 +60,6 @@ authRouter.get("/me", (req, res) => {
   if (!req.session.odoo) {
     return res.status(401).json({ error: "unauthenticated", message: "Login required" });
   }
-  const { uid, login, name, isAdmin } = req.session.odoo;
-  res.json({ uid, login, name, isAdmin });
+  const { uid, login, name, isAdmin, countsOnly = false } = req.session.odoo;
+  res.json({ uid, login, name, isAdmin, countsOnly });
 });

@@ -1,5 +1,5 @@
 import type { DashboardSummary } from "@khanico/shared";
-import { apiGet, getCurrentUserName, isAdmin } from "./api-client";
+import { apiGet, getCurrentUserName, isAdmin, isCountsOnly } from "./api-client";
 import { icon, type IconName } from "./icons";
 
 function escapeHtml(value: string): string {
@@ -67,6 +67,9 @@ const SECTIONS: { title: string; items: MenuItem[]; adminOnly?: boolean }[] = [
 
 const ALL_ITEMS = [HOME, ...SECTIONS.flatMap((s) => s.items)];
 
+/** The only page a Stock Counter (no Inventory rights) has. */
+const COUNTS = ALL_ITEMS.find((item) => item.route === "counts")!;
+
 /** The menu item for the current page: the longest route that prefixes the hash. */
 function activeRoute(): string {
   const hash = window.location.hash.replace(/^#\//, "") || "dashboard";
@@ -115,12 +118,13 @@ export function mountAppMenu(button: HTMLButtonElement, options: AppMenuOptions)
         <button type="button" class="app-menu-close" aria-label="Close menu">${icon("x")}</button>
       </div>
       <div class="app-menu-body">
+        ${isCountsOnly() ? renderItem(COUNTS) : `
         ${renderItem(HOME)}
         ${SECTIONS.filter((section) => !section.adminOnly || isAdmin()).map(
           (section) => `
             <div class="app-menu-section-title">${escapeHtml(section.title)}</div>
             ${section.items.map(renderItem).join("")}`
-        ).join("")}
+        ).join("")}`}
       </div>
       <div class="app-menu-foot">
         ${userName ? `<div class="app-menu-user">Signed in as <strong>${escapeHtml(userName)}</strong></div>` : ""}
@@ -136,6 +140,7 @@ export function mountAppMenu(button: HTMLButtonElement, options: AppMenuOptions)
   }
 
   async function loadCounts() {
+    if (isCountsOnly()) return; // the dashboard summary covers transfers and orders they can't see
     try {
       summary = await apiGet<DashboardSummary>("/dashboard");
       if (isOpen) render();

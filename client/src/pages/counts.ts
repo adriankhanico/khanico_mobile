@@ -1,5 +1,5 @@
 import type { CountLine, CountLocation, LocationOption, Product } from "@khanico/shared";
-import { apiErrorMessage, apiGet, apiPost } from "../lib/api-client";
+import { apiErrorMessage, apiGet, apiPost, isCountsOnly } from "../lib/api-client";
 import { createCameraScanner, type CameraScanner } from "../lib/scanner/camera-scanner";
 import { HidScanner } from "../lib/scanner/hid-scanner";
 import { icon } from "../lib/icons";
@@ -59,7 +59,7 @@ async function mountCountList(root: HTMLElement) {
   root.innerHTML = `
     <section class="page">
       <h2>Stock Counts</h2>
-      <p class="muted">Your counts first, then unassigned counts requested in the last 30 days. Scan a location to start counting.</p>
+      <p class="muted">Counts assigned to you in Odoo. Scan a location to start counting.</p>
       <div class="search-row">
         <input
           id="count-location-search"
@@ -71,6 +71,7 @@ async function mountCountList(root: HTMLElement) {
       </div>
       <div id="count-location-status"></div>
       <div id="count-location-results" class="results"></div>
+      <h4>Assigned to you</h4>
       <div id="count-assigned" class="results"><p class="muted loading">Loading…</p></div>
     </section>
   `;
@@ -143,23 +144,10 @@ async function mountCountList(root: HTMLElement) {
   }
 
   if (lines.length === 0) {
-    assignedEl.innerHTML = `<p class="muted">Nothing to count. A manager can assign counts in Odoo with <strong>Request a Count</strong>, or you can scan any location to count it.</p>`;
+    assignedEl.innerHTML = `<p class="muted">Nothing assigned to you. A manager can assign counts in Odoo with <strong>Request a Count</strong>${isCountsOnly() ? "" : ", or you can scan any location to count it"}.</p>`;
     return;
   }
 
-  const today = todayIsoDate();
-  const mine = lines.filter((line) => line.assignedToMe);
-  const unassigned = lines.filter((line) => !line.assignedToMe);
-  assignedEl.innerHTML = [
-    mine.length > 0 ? `<h4>Assigned to you</h4>${renderLocationGroups(mine, today)}` : "",
-    unassigned.length > 0
-      ? `<h4>Due, not assigned to anyone</h4>${renderLocationGroups(unassigned, today)}`
-      : "",
-  ].join("");
-}
-
-/** One row per location: how many of its lines are counted, and the earliest due date still open. */
-function renderLocationGroups(lines: CountLine[], today: string): string {
   const byLocation = new Map<number, CountLine[]>();
   for (const line of lines) {
     const group = byLocation.get(line.locationId) ?? [];
@@ -167,7 +155,8 @@ function renderLocationGroups(lines: CountLine[], today: string): string {
     byLocation.set(line.locationId, group);
   }
 
-  return [...byLocation.values()]
+  const today = todayIsoDate();
+  assignedEl.innerHTML = [...byLocation.values()]
     .map((group) => {
       const remaining = group.filter((line) => line.countedQty === null);
       const dueDates = remaining.map((line) => line.scheduledDate).filter((d): d is string => d !== null).sort();
@@ -227,7 +216,7 @@ async function mountCountLocation(root: HTMLElement, locationId: number) {
         <input
           id="count-scan-input"
           type="search"
-          placeholder="Scan or search product"
+          placeholder="${isCountsOnly() ? "Scan a product on your list" : "Scan or search product"}"
           autocomplete="off"
           data-scan-target="true"
         />
@@ -308,7 +297,9 @@ async function mountCountLocation(root: HTMLElement, locationId: number) {
     progressEl.textContent =
       lines.length > 0
         ? `${counted} of ${lines.length} counted`
-        : "Nothing to count here — scan a product to count it.";
+        : isCountsOnly()
+          ? "Nothing assigned to you here."
+          : "Nothing assigned to you here — scan a product to count it.";
 
     const newCard =
       open && open.quantId === null
@@ -325,8 +316,7 @@ async function mountCountLocation(root: HTMLElement, locationId: number) {
             line.countedQty !== null
               ? `<span class="stamp">${icon("check")} ${formatQty(line.countedQty)}</span>`
               : `<span class="state-pill">To count</span>`,
-            (line.assignedToMe ? `<span class="state-pill assigned-pill">Assigned to you</span>` : "") +
-              (line.lotName ? `<div class="muted">Lot ${escapeHtml(line.lotName)}</div>` : ""),
+            line.lotName ? `<div class="muted">Lot ${escapeHtml(line.lotName)}</div>` : "",
             open?.quantId === line.quantId,
             line.countedQty !== null
           )
@@ -446,7 +436,8 @@ async function mountCountLocation(root: HTMLElement, locationId: number) {
     try {
       const [locations, products] = await Promise.all([
         apiGet<LocationOption[]>(`/inventory/locations/search?q=${encodeURIComponent(code)}`),
-        apiGet<Product[]>(`/inventory/search?q=${encodeURIComponent(code)}`),
+        // a Stock Counter can only count what's on their list, so there's no product to look up
+        isCountsOnly() ? Promise.resolve([] as Product[]) : apiGet<Product[]>(`/inventory/search?q=${encodeURIComponent(code)}`),
       ]);
       const location = locations.find((loc) => loc.barcode === code);
       if (location) {
@@ -459,7 +450,9 @@ async function mountCountLocation(root: HTMLElement, locationId: number) {
         openProduct(product, true);
         return;
       }
-      scanStatusEl.innerHTML = `<p class="error">Nothing found for ${escapeHtml(code)}.</p>`;
+      scanStatusEl.innerHTML = isCountsOnly()
+        ? `<p class="error">${escapeHtml(code)} isn't on your count list here.</p>`
+        : `<p class="error">Nothing found for ${escapeHtml(code)}.</p>`;
     } catch (err) {
       scanStatusEl.innerHTML = `<p class="error">${escapeHtml(apiErrorMessage(err, "Lookup failed."))}</p>`;
     }
@@ -498,6 +491,7 @@ async function mountCountLocation(root: HTMLElement, locationId: number) {
 
   let debounce: ReturnType<typeof setTimeout> | undefined;
   scanInput.addEventListener("input", () => {
+    if (isCountsOnly()) return; // no product search for them; Enter still finds the line on their list
     if (debounce) clearTimeout(debounce);
     debounce = setTimeout(async () => {
       const query = scanInput.value.trim();

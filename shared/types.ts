@@ -240,8 +240,6 @@ export interface CountLine {
   scheduledDate: string | null;
   /** The quantity entered so far, or null if this line hasn't been counted yet. */
   countedQty: number | null;
-  /** Assigned to the signed-in user; otherwise it's an unassigned count that is due. */
-  assignedToMe: boolean;
 }
 
 export interface CountLocation {
