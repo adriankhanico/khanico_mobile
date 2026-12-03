@@ -110,8 +110,17 @@ export async function isOdooAdmin(client: OdooClient): Promise<boolean> {
 /** Whether the logged-in user is in the group with this XML id (module.name); false if the group doesn't exist. */
 export async function userHasGroup(client: OdooClient, module: string, name: string): Promise<boolean> {
   // Odoo's own check: ordinary users can't read ir.model.data on Odoo 19, so don't look the group up ourselves
+  const group = `${module}.${name}`;
   try {
-    return Boolean(await client.executeKw<boolean>("res.users", "has_group", [[client.uid], `${module}.${name}`]));
+    try {
+      return Boolean(await client.executeKw<boolean>("res.users", "has_group", [[client.uid], group]));
+    } catch (err) {
+      // Odoo 17's has_group is a model method (checks the calling user), so it takes no record ids
+      if (err instanceof Error && /positional argument/i.test(err.message)) {
+        return Boolean(await client.executeKw<boolean>("res.users", "has_group", [group]));
+      }
+      throw err;
+    }
   } catch (err) {
     if (err instanceof Error && /not found|External ID/i.test(err.message)) return false; // that module isn't installed
     throw err;
