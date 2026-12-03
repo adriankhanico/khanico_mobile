@@ -57,7 +57,7 @@ function renderPickMainFirstBanner(lines: PickingLine[]): string {
   const toSelect = count((l) => Boolean(l.needsLocation));
   if (toSelect > 0) {
     return `<div class="pick-warning">${toSelect} product${toSelect === 1 ? " is" : "s are"} short in Main.
-      Tap "Select location" on the line to choose where the rest comes from before validating.</div>`;
+      Tap "Select location" on the line to take the rest from elsewhere, or validate to backorder it.</div>`;
   }
   const notMain = count((l) => Boolean(l.pickStatus));
   if (notMain > 0) {
@@ -524,6 +524,8 @@ async function mountPickingDetail(root: HTMLElement, picking: Picking) {
   /** The shelf last scanned: products scanned next are picked from it. */
   let currentBin: LocationOption | null = null;
   let binPicker: BinPicker | null = null;
+  /** Set while a Select location panel is open, so a scanned shelf barcode picks its row. */
+  let locationScanHandler: ((barcode: string) => void) | null = null;
   let scanRules: ScanRules = { sourceScanRequired: false };
 
   function renderBinChip() {
@@ -553,6 +555,7 @@ async function mountPickingDetail(root: HTMLElement, picking: Picking) {
   }
 
   function renderLines() {
+    locationScanHandler = null; // re-rendering removes any open location panel
     linesEl.innerHTML = renderPickMainFirstBanner(currentLines) + currentLines
       .map((line) => {
         const isInvalid = invalidLineIds.has(line.id);
@@ -712,15 +715,21 @@ async function mountPickingDetail(root: HTMLElement, picking: Picking) {
       return;
     }
     const uom = escapeHtml(options.uom);
+    let locationId = options.locations[0].id;
     panel.innerHTML = `
-      <label>Take the remaining ${options.shortfall} ${uom} from
-        <select data-location-select>
-          ${options.locations
-            .map((loc) => `<option value="${loc.id}">${escapeHtml(loc.name)} (${loc.quantity} ${uom} available)</option>`)
-            .join("")}
-        </select>
-      </label>
-      <label>Quantity
+      <div class="muted">Take the remaining ${options.shortfall} ${uom} from (tap or scan the shelf)</div>
+      <div class="modal-locations" role="radiogroup">
+        ${options.locations
+          .map(
+            (loc) => `
+              <div class="location-row bin-row" role="radio" tabindex="0" data-location-id="${loc.id}">
+                <span>${escapeHtml(loc.name)}</span>
+                <span class="muted">${loc.quantity} free</span>
+              </div>`
+          )
+          .join("")}
+      </div>
+      <label class="muted">Quantity
         <input type="number" class="qty-input" data-location-qty min="0" step="any" value="${options.shortfall}" />
       </label>
       <div class="backorder-actions">
@@ -729,15 +738,43 @@ async function mountPickingDetail(root: HTMLElement, picking: Picking) {
       </div>
       <div data-location-error></div>
     `;
+    const rows = panel.querySelectorAll<HTMLElement>("[data-location-id]");
+    const select = (row: HTMLElement) => {
+      locationId = Number(row.dataset.locationId);
+      rows.forEach((r) => {
+        r.classList.toggle("selected", r === row);
+        r.setAttribute("aria-checked", String(r === row));
+      });
+    };
+    rows.forEach((row) => {
+      row.addEventListener("click", () => select(row));
+      row.addEventListener("keydown", (e) => {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          select(row);
+        }
+      });
+    });
+    select(rows[0]);
+    const errorEl = panel.querySelector<HTMLDivElement>("[data-location-error]")!;
+    locationScanHandler = (barcode) => {
+      const match = options.locations.find((loc) => loc.barcode?.toLowerCase() === barcode.trim().toLowerCase());
+      const row = match && panel.querySelector<HTMLElement>(`[data-location-id="${match.id}"]`);
+      if (row) {
+        select(row);
+        errorEl.innerHTML = "";
+      } else {
+        errorEl.innerHTML = `<span class="error">${escapeHtml(barcode)} isn't one of these shelves.</span>`;
+      }
+    };
     panel.querySelector("[data-location-cancel]")!.addEventListener("click", () => {
+      locationScanHandler = null;
       panel.hidden = true;
       openBtn.hidden = false;
     });
     const takeBtn = panel.querySelector<HTMLButtonElement>("[data-location-take]")!;
     takeBtn.addEventListener("click", async () => {
-      const locationId = Number(panel.querySelector<HTMLSelectElement>("[data-location-select]")!.value);
       const quantity = Number(panel.querySelector<HTMLInputElement>("[data-location-qty]")!.value);
-      const errorEl = panel.querySelector<HTMLDivElement>("[data-location-error]")!;
       if (!(quantity > 0)) {
         errorEl.innerHTML = `<span class="error">Enter a quantity to take.</span>`;
         return;
@@ -771,6 +808,10 @@ async function mountPickingDetail(root: HTMLElement, picking: Picking) {
   async function scanBarcode(barcode: string) {
     if (binPicker) {
       binPicker.handleScan(barcode);
+      return;
+    }
+    if (locationScanHandler) {
+      locationScanHandler(barcode);
       return;
     }
     scanStatus.textContent = "Scanning…";
@@ -869,8 +910,8 @@ async function mountPickingDetail(root: HTMLElement, picking: Picking) {
     validateStatus.innerHTML = `
       <div class="backorder-prompt">
         <p>
-          These products are picked from more than one location, or not (fully) from Main.
-          Double-check the locations before validating:
+          These products are short in Main, or picked from more than one location or not from Main.
+          Double-check the locations (or use "Select location"); anything not picked can go on a backorder:
           <strong>${escapeHtml(products)}</strong>
         </p>
         <div class="backorder-actions">

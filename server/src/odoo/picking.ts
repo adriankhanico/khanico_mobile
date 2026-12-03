@@ -764,7 +764,12 @@ export async function getPickLocationOptions(
 ): Promise<PickLocationOptions | null> {
   const moveId = await moveIdForLine(client, pickingId, lineId);
   if (moveId === null) return null;
-  return client.executeKw<PickLocationOptions>("stock.move", "khanico_location_options", [[moveId]]);
+  const options = await client.executeKw<PickLocationOptions>("stock.move", "khanico_location_options", [[moveId]]);
+  // Barcodes let the picker scan the shelf instead of tapping it
+  const ids = options.locations.map((loc) => loc.id);
+  const rows = ids.length ? await client.searchRead("stock.location", [["id", "in", ids]], ["barcode"]) : [];
+  const barcodes = new Map<number, string | null>(rows.map((row: any) => [row.id, row.barcode || null]));
+  return { ...options, locations: options.locations.map((loc) => ({ ...loc, barcode: barcodes.get(loc.id) ?? null })) };
 }
 
 /** Reserves `quantity` (move's unit) from `locationId` through the module's wizard, which checks the location. */

@@ -1282,9 +1282,17 @@ a.result-row {
   gap: 0.25rem;
 }
 
-.pick-location-panel select {
-  width: 100%;
-  min-height: 2.5rem;
+.pick-select-location[hidden],
+.pick-location-panel[hidden] {
+  display: none;
+}
+
+.pick-location-panel .location-row {
+  gap: 0.75rem;
+}
+
+.pick-location-panel .location-row .muted {
+  white-space: nowrap;
 }
 
 .picking-line-row {
@@ -2116,4 +2124,12 @@ button:not(:disabled):active,
 
 .switch:disabled {
   opacity: 0.6;
+}
+
+/* Stock counts: lines assigned to the signed-in user */
+.assigned-pill {
+  display: inline-block;
+  margin-top: 0.3rem;
+  background: var(--blue-bg, var(--bg));
+  color: var(--blue);
 }

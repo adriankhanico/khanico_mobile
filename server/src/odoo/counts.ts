@@ -41,9 +41,13 @@ async function toCountLines(client: OdooClient, quants: any[]): Promise<CountLin
     }
   }
 
-  return quants.map((q) => {
+  const isMine = (q: any) => Boolean(q.user_id) && q.user_id[0] === client.uid;
+  // Lines assigned to this user first; Array.sort is stable, so Odoo's order holds within each group
+  const sorted = [...quants].sort((a, b) => Number(isMine(b)) - Number(isMine(a)));
+  return sorted.map((q) => {
     const product = productById.get(q.product_id[0]);
     return {
+      assignedToMe: isMine(q),
       quantId: q.id,
       locationId: q.location_id[0],
       locationName: q.location_id[1],
@@ -60,9 +64,30 @@ async function toCountLines(client: OdooClient, quants: any[]): Promise<CountLin
   });
 }
 
+/** A date as YYYY-MM-DD in the server's local time zone (Odoo's inventory_date is a plain date). */
+function isoDate(date: Date): string {
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+}
+
+/**
+ * How far back an unassigned count date still counts as a request. Older dates are the yearly
+ * schedule Odoo gives every quant, which would otherwise put the whole warehouse on the list.
+ */
+const UNASSIGNED_REQUEST_DAYS = 30;
+
+/** Counts assigned to this user, plus unassigned ones requested for the last 30 days up to today. */
 function myCountsDomain(client: OdooClient): unknown[] {
+  const today = new Date();
+  const since = new Date(today);
+  since.setDate(since.getDate() - UNASSIGNED_REQUEST_DAYS);
   return [
+    "|",
     ["user_id", "=", client.uid],
+    "&",
+    "&",
+    ["user_id", "=", false],
+    ["inventory_date", ">=", isoDate(since)],
+    ["inventory_date", "<=", isoDate(today)],
     ["location_id.usage", "=", "internal"],
   ];
 }

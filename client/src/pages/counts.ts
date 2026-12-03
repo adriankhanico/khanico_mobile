@@ -59,7 +59,7 @@ async function mountCountList(root: HTMLElement) {
   root.innerHTML = `
     <section class="page">
       <h2>Stock Counts</h2>
-      <p class="muted">Counts assigned to you in Odoo. Scan a location to start counting.</p>
+      <p class="muted">Your counts first, then unassigned counts requested in the last 30 days. Scan a location to start counting.</p>
       <div class="search-row">
         <input
           id="count-location-search"
@@ -71,7 +71,6 @@ async function mountCountList(root: HTMLElement) {
       </div>
       <div id="count-location-status"></div>
       <div id="count-location-results" class="results"></div>
-      <h4>Assigned to you</h4>
       <div id="count-assigned" class="results"><p class="muted loading">Loading…</p></div>
     </section>
   `;
@@ -144,10 +143,23 @@ async function mountCountList(root: HTMLElement) {
   }
 
   if (lines.length === 0) {
-    assignedEl.innerHTML = `<p class="muted">Nothing assigned to you. A manager can assign counts in Odoo with <strong>Request a Count</strong>, or you can scan any location to count it.</p>`;
+    assignedEl.innerHTML = `<p class="muted">Nothing to count. A manager can assign counts in Odoo with <strong>Request a Count</strong>, or you can scan any location to count it.</p>`;
     return;
   }
 
+  const today = todayIsoDate();
+  const mine = lines.filter((line) => line.assignedToMe);
+  const unassigned = lines.filter((line) => !line.assignedToMe);
+  assignedEl.innerHTML = [
+    mine.length > 0 ? `<h4>Assigned to you</h4>${renderLocationGroups(mine, today)}` : "",
+    unassigned.length > 0
+      ? `<h4>Due, not assigned to anyone</h4>${renderLocationGroups(unassigned, today)}`
+      : "",
+  ].join("");
+}
+
+/** One row per location: how many of its lines are counted, and the earliest due date still open. */
+function renderLocationGroups(lines: CountLine[], today: string): string {
   const byLocation = new Map<number, CountLine[]>();
   for (const line of lines) {
     const group = byLocation.get(line.locationId) ?? [];
@@ -155,8 +167,7 @@ async function mountCountList(root: HTMLElement) {
     byLocation.set(line.locationId, group);
   }
 
-  const today = todayIsoDate();
-  assignedEl.innerHTML = [...byLocation.values()]
+  return [...byLocation.values()]
     .map((group) => {
       const remaining = group.filter((line) => line.countedQty === null);
       const dueDates = remaining.map((line) => line.scheduledDate).filter((d): d is string => d !== null).sort();
@@ -297,7 +308,7 @@ async function mountCountLocation(root: HTMLElement, locationId: number) {
     progressEl.textContent =
       lines.length > 0
         ? `${counted} of ${lines.length} counted`
-        : "Nothing assigned to you here — scan a product to count it.";
+        : "Nothing to count here — scan a product to count it.";
 
     const newCard =
       open && open.quantId === null
@@ -314,7 +325,8 @@ async function mountCountLocation(root: HTMLElement, locationId: number) {
             line.countedQty !== null
               ? `<span class="stamp">${icon("check")} ${formatQty(line.countedQty)}</span>`
               : `<span class="state-pill">To count</span>`,
-            line.lotName ? `<div class="muted">Lot ${escapeHtml(line.lotName)}</div>` : "",
+            (line.assignedToMe ? `<span class="state-pill assigned-pill">Assigned to you</span>` : "") +
+              (line.lotName ? `<div class="muted">Lot ${escapeHtml(line.lotName)}</div>` : ""),
             open?.quantId === line.quantId,
             line.countedQty !== null
           )
