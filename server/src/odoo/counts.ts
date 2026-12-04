@@ -1,5 +1,5 @@
 import type { CountLine, CountLocation, SetCountRequest } from "@khanico/shared";
-import type { OdooClient } from "./client.js";
+import { hasField, type OdooClient } from "./client.js";
 import { allBarcodes, getAdditionalBarcodes } from "./multi-barcode.js";
 
 /**
@@ -26,7 +26,20 @@ const QUANT_FIELDS = [
 
 export class InvalidCountError extends Error {}
 
+/** Who entered each counted quantity, from khanico_inventory_recount; null when that module isn't installed. */
+async function countedBy(client: OdooClient, quantIds: number[]): Promise<Map<number, number | null> | null> {
+  if (quantIds.length === 0 || !(await hasField(client, "stock.quant", "khanico_counted_by_id"))) return null;
+  const rows = await client.searchRead("stock.quant", [["id", "in", quantIds]], ["khanico_counted_by_id"]);
+  return new Map(rows.map((r: any) => [r.id, r.khanico_counted_by_id ? r.khanico_counted_by_id[0] : null]));
+}
+
+/** Whether this user entered the line's counted quantity: a count someone else entered stays hidden, counts are blind. */
+function countedByMe(client: OdooClient, quant: any, by: Map<number, number | null> | null): boolean {
+  return Boolean(quant.inventory_quantity_set) && (by === null || by.get(quant.id) === client.uid);
+}
+
 async function toCountLines(client: OdooClient, quants: any[]): Promise<CountLine[]> {
+  const by = await countedBy(client, quants.filter((q) => q.inventory_quantity_set).map((q) => q.id));
   const productIds = [...new Set(quants.map((q) => q.product_id[0]))];
   const productById = new Map<number, any>();
   const extraBarcodes = await getAdditionalBarcodes(client, productIds);
@@ -55,7 +68,7 @@ async function toCountLines(client: OdooClient, quants: any[]): Promise<CountLin
       productSl: product?.x_studio_sl || null,
       lotName: q.lot_id ? q.lot_id[1] : null,
       scheduledDate: q.inventory_date || null,
-      countedQty: q.inventory_quantity_set ? q.inventory_quantity : null,
+      countedQty: countedByMe(client, q, by) ? q.inventory_quantity : null,
     };
   });
 }
@@ -75,10 +88,9 @@ export async function getMyCounts(client: OdooClient): Promise<CountLine[]> {
 }
 
 export async function countMyCountsToDo(client: OdooClient): Promise<number> {
-  return client.searchCount("stock.quant", [
-    ...myCountsDomain(client),
-    ["inventory_quantity_set", "=", false],
-  ]);
+  const quants = await client.searchRead("stock.quant", myCountsDomain(client), ["id", "inventory_quantity_set"]);
+  const by = await countedBy(client, quants.filter((q) => q.inventory_quantity_set).map((q) => q.id));
+  return quants.filter((q) => !countedByMe(client, q, by)).length;
 }
 
 export async function getCountLocation(client: OdooClient, locationId: number): Promise<CountLocation | null> {
