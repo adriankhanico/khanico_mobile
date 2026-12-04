@@ -2125,3 +2125,7 @@ button:not(:disabled):active,
 .switch:disabled {
   opacity: 0.6;
 }
+
+.count-so-far {
+  margin: 0 0 0.4rem;
+}

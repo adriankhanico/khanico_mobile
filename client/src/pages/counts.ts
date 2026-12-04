@@ -190,6 +190,8 @@ interface OpenCount {
   productBarcodes: string[];
   productSl: string | null;
   initialQty: string;
+  /** The saved count when the line was opened; the box then holds what was found here, added on top. */
+  countedSoFar: number | null;
 }
 
 async function mountCountLocation(root: HTMLElement, locationId: number) {
@@ -254,9 +256,11 @@ async function mountCountLocation(root: HTMLElement, locationId: number) {
   }
 
   function renderForm(): string {
+    const adding = open!.countedSoFar !== null;
     return `
       <div class="move-form count-form">
-        <label for="count-qty-input">Counted quantity</label>
+        ${adding ? `<p class="count-so-far">Counted so far: <strong>${formatQty(open!.countedSoFar!)}</strong></p>` : ""}
+        <label for="count-qty-input">${adding ? "Found here" : "Counted quantity"}</label>
         <input id="count-qty-input" type="text" inputmode="decimal" class="qty-input" autocomplete="off" value="${escapeHtml(
           open!.initialQty
         )}" data-scan-target="true" />
@@ -264,9 +268,27 @@ async function mountCountLocation(root: HTMLElement, locationId: number) {
         <div id="count-form-status"></div>
         <div class="backorder-actions">
           <button type="button" class="btn-primary" id="count-save-btn">Save count</button>
+          ${adding ? `<button type="button" class="btn-secondary" id="count-replace-btn">Replace</button>` : ""}
           <button type="button" class="btn-secondary" id="count-cancel-btn">Cancel</button>
         </div>
       </div>`;
+  }
+
+  /** What saving the box would store: added to the saved count, or replacing it. */
+  function newTotal(typed: number | null, replace: boolean): number | null {
+    if (typed === null || replace || open?.countedSoFar == null) return typed;
+    return open.countedSoFar + typed;
+  }
+
+  function updateButtonLabels() {
+    const qtyInput = linesEl.querySelector<HTMLInputElement>("#count-qty-input");
+    const replaceBtn = linesEl.querySelector<HTMLButtonElement>("#count-replace-btn");
+    if (!qtyInput || !replaceBtn) return; // a first count has just Save
+    const typed = parseQty(qtyInput.value);
+    const total = newTotal(typed, false);
+    linesEl.querySelector<HTMLButtonElement>("#count-save-btn")!.textContent =
+      total === null ? "Add to count" : `Add → ${formatQty(total)}`;
+    replaceBtn.textContent = typed === null ? "Replace" : `Replace with ${formatQty(typed)}`;
   }
 
   function renderCard(
@@ -330,7 +352,10 @@ async function mountCountLocation(root: HTMLElement, locationId: number) {
     const qtyInput = linesEl.querySelector<HTMLInputElement>("#count-qty-input")!;
     const saveBtn = linesEl.querySelector<HTMLButtonElement>("#count-save-btn")!;
     const cancelBtn = linesEl.querySelector<HTMLButtonElement>("#count-cancel-btn")!;
+    const replaceBtn = linesEl.querySelector<HTMLButtonElement>("#count-replace-btn");
 
+    qtyInput.addEventListener("input", updateButtonLabels);
+    updateButtonLabels();
     qtyBeforeBurst = qtyInput.value;
     let lastKeyAt = 0;
     qtyInput.addEventListener("keydown", (e) => {
@@ -338,9 +363,10 @@ async function mountCountLocation(root: HTMLElement, locationId: number) {
       if (now - lastKeyAt > SCAN_BURST_GAP_MS) qtyBeforeBurst = qtyInput.value;
       lastKeyAt = now;
       // A scanner's Enter is consumed (defaultPrevented) by HidScanner; only a typed Enter saves.
-      if (e.key === "Enter" && !e.defaultPrevented) save(qtyInput, saveBtn);
+      if (e.key === "Enter" && !e.defaultPrevented) save(qtyInput, saveBtn, false);
     });
-    saveBtn.addEventListener("click", () => save(qtyInput, saveBtn));
+    saveBtn.addEventListener("click", () => save(qtyInput, saveBtn, false));
+    replaceBtn?.addEventListener("click", () => save(qtyInput, replaceBtn, true));
     cancelBtn.addEventListener("click", () => {
       open = null;
       scanStatusEl.innerHTML = "";
@@ -352,11 +378,11 @@ async function mountCountLocation(root: HTMLElement, locationId: number) {
     qtyInput.select();
   }
 
-  async function save(qtyInput: HTMLInputElement, saveBtn: HTMLButtonElement) {
+  async function save(qtyInput: HTMLInputElement, saveBtn: HTMLButtonElement, replace: boolean) {
     if (!open) return;
-    const qty = parseQty(qtyInput.value);
+    const qty = newTotal(parseQty(qtyInput.value), replace);
     if (qty === null) {
-      setStatus(`<span class="error">Enter the quantity you counted.</span>`);
+      setStatus(`<span class="error">${open.countedSoFar !== null && !replace ? "Enter the quantity found here." : "Enter the quantity you counted."}</span>`);
       return;
     }
     saveBtn.disabled = true;
@@ -389,12 +415,10 @@ async function mountCountLocation(root: HTMLElement, locationId: number) {
       productCode: line.productCode,
       productBarcodes: line.productBarcodes,
       productSl: line.productSl,
-      initialQty: fromScan ? "1" : line.countedQty !== null ? formatQty(line.countedQty) : "",
+      initialQty: fromScan ? "1" : "",
+      countedSoFar: line.countedQty,
     };
     render();
-    if (fromScan && line.countedQty !== null) {
-      setStatus(`<span class="muted">Previously counted ${formatQty(line.countedQty)} — saving replaces it.</span>`);
-    }
   }
 
   function openProduct(product: Product, fromScan: boolean) {
@@ -415,6 +439,7 @@ async function mountCountLocation(root: HTMLElement, locationId: number) {
       productBarcodes: product.barcodes,
       productSl: product.sl,
       initialQty: fromScan ? "1" : "",
+      countedSoFar: null,
     };
     scanStatusEl.innerHTML = "";
     render();
@@ -467,6 +492,7 @@ async function mountCountLocation(root: HTMLElement, locationId: number) {
       if (matchesCode(code, ...open.productBarcodes, open.productCode, open.productSl)) {
         qtyInput.value = formatQty((parseQty(qtyInput.value) ?? 0) + 1);
         qtyBeforeBurst = qtyInput.value;
+        updateButtonLabels();
         setStatus("");
       } else {
         setStatus(`<span class="error">Save or cancel this count before scanning another item.</span>`);
