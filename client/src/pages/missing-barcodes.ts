@@ -4,6 +4,7 @@ import { createCameraScanner, type CameraScanner } from "../lib/scanner/camera-s
 import { HidScanner } from "../lib/scanner/hid-scanner";
 import { icon } from "../lib/icons";
 import { partNumberHtml } from "../lib/part-number";
+import { readSetting, writeSetting } from "../lib/settings";
 
 type SortKey = "location" | "name";
 
@@ -23,22 +24,6 @@ function formatQty(qty: number): string {
 
 function plural(n: number, word: string): string {
   return `${n.toLocaleString()} ${word}${n === 1 ? "" : "s"}`;
-}
-
-function readSetting(key: string): string | null {
-  try {
-    return localStorage.getItem(key);
-  } catch {
-    return null;
-  }
-}
-
-function writeSetting(key: string, value: string) {
-  try {
-    localStorage.setItem(key, value);
-  } catch {
-    // storage unavailable — the choice just won't be remembered
-  }
 }
 
 /** Haptic feedback on devices that support it (Android scanners do; iOS ignores it). */

@@ -4,9 +4,46 @@ import { createCameraScanner, type CameraScanner } from "../lib/scanner/camera-s
 import { HidScanner } from "../lib/scanner/hid-scanner";
 import { icon } from "../lib/icons";
 import { partNumberHtml } from "../lib/part-number";
+import { readSetting, writeSetting } from "../lib/settings";
 
 /** Same gap HidScanner uses to tell a hardware scan burst from human typing. */
 const SCAN_BURST_GAP_MS = 80;
+
+/** "list": Odoo's order (location, due date). "todo": what's still to count first, same order within. */
+type CountSort = "list" | "todo";
+const SORT_STORAGE_KEY = "khanico-counts-sort";
+
+function readCountSort(): CountSort {
+  return readSetting(SORT_STORAGE_KEY) === "todo" ? "todo" : "list";
+}
+
+/** listLabel names the page's default order, which differs between the location list and a location's lines. */
+function sortControlHtml(sort: CountSort, listLabel: string): string {
+  return `
+    <div class="barcode-controls">
+      <label>
+        <span>Sort by</span>
+        <select id="count-sort">
+          <option value="list"${sort === "list" ? " selected" : ""}>${listLabel}</option>
+          <option value="todo"${sort === "todo" ? " selected" : ""}>To count first</option>
+        </select>
+      </label>
+    </div>`;
+}
+
+/** Calls onChange with the new sort after remembering it on this device. */
+function bindSortControl(root: HTMLElement, onChange: (sort: CountSort) => void) {
+  root.querySelector<HTMLSelectElement>("#count-sort")!.addEventListener("change", (e) => {
+    const sort: CountSort = (e.target as HTMLSelectElement).value === "todo" ? "todo" : "list";
+    writeSetting(SORT_STORAGE_KEY, sort);
+    onChange(sort);
+  });
+}
+
+/** Stable: items left to count move to the top, otherwise the order is kept. */
+function toCountFirst<T>(items: T[], isDone: (item: T) => boolean): T[] {
+  return [...items].sort((a, b) => Number(isDone(a)) - Number(isDone(b)));
+}
 
 function escapeHtml(value: string): string {
   const div = document.createElement("div");
@@ -72,6 +109,7 @@ async function mountCountList(root: HTMLElement) {
       <div id="count-location-status"></div>
       <div id="count-location-results" class="results"></div>
       <h4>Assigned to you</h4>
+      ${sortControlHtml(readCountSort(), "Location")}
       <div id="count-assigned" class="results"><p class="muted loading">Loading…</p></div>
     </section>
   `;
@@ -156,29 +194,35 @@ async function mountCountList(root: HTMLElement) {
   }
 
   const today = todayIsoDate();
-  assignedEl.innerHTML = [...byLocation.values()]
-    .map((group) => {
-      const remaining = group.filter((line) => line.countedQty === null);
-      const dueDates = remaining.map((line) => line.scheduledDate).filter((d): d is string => d !== null).sort();
-      const due = dueDates[0];
-      const dueLabel = !due
-        ? ""
-        : due < today
-          ? `<span class="error">Overdue · ${escapeHtml(formatDate(due))}</span>`
-          : `<span>Due ${due === today ? "today" : escapeHtml(formatDate(due))}</span>`;
-      return `
-        <a href="#/counts/${group[0].locationId}" class="result-row">
-          <div class="product-card-top">
-            <strong>${escapeHtml(group[0].locationName)}</strong>
-            <span class="badge ${remaining.length === 0 ? "badge-zero" : ""}">${group.length - remaining.length}/${group.length}</span>
-          </div>
-          <div class="product-meta">
-            <span>${remaining.length === 0 ? "All counted" : `${remaining.length} to count`}</span>
-            ${dueLabel}
-          </div>
-        </a>`;
-    })
-    .join("");
+  const groups = [...byLocation.values()];
+  const renderAssigned = (sort: CountSort) => {
+    const ordered = sort === "todo" ? toCountFirst(groups, (g) => g.every((line) => line.countedQty !== null)) : groups;
+    assignedEl.innerHTML = ordered
+      .map((group) => {
+        const remaining = group.filter((line) => line.countedQty === null);
+        const dueDates = remaining.map((line) => line.scheduledDate).filter((d): d is string => d !== null).sort();
+        const due = dueDates[0];
+        const dueLabel = !due
+          ? ""
+          : due < today
+            ? `<span class="error">Overdue · ${escapeHtml(formatDate(due))}</span>`
+            : `<span>Due ${due === today ? "today" : escapeHtml(formatDate(due))}</span>`;
+        return `
+          <a href="#/counts/${group[0].locationId}" class="result-row">
+            <div class="product-card-top">
+              <strong>${escapeHtml(group[0].locationName)}</strong>
+              <span class="badge ${remaining.length === 0 ? "badge-zero" : ""}">${group.length - remaining.length}/${group.length}</span>
+            </div>
+            <div class="product-meta">
+              <span>${remaining.length === 0 ? "All counted" : `${remaining.length} to count`}</span>
+              ${dueLabel}
+            </div>
+          </a>`;
+      })
+      .join("");
+  };
+  renderAssigned(readCountSort());
+  bindSortControl(root, renderAssigned);
 }
 
 /** The line whose count form is open: an assigned line, or (quantId null) a product that isn't on the list. */
@@ -230,6 +274,7 @@ async function mountCountLocation(root: HTMLElement, locationId: number) {
       </div>
       <div id="count-scan-status"></div>
       <div id="count-search-results" class="results"></div>
+      ${sortControlHtml(readCountSort(), "Due date")}
       <div id="count-lines" class="results"></div>
     </section>
   `;
@@ -245,6 +290,7 @@ async function mountCountLocation(root: HTMLElement, locationId: number) {
   const cameraClose = root.querySelector<HTMLButtonElement>("#camera-scan-close")!;
 
   const lines = data.lines;
+  let sort = readCountSort();
   let open: OpenCount | null = null;
   /** Quantity field value from before the current keystroke burst, to undo a scan typed into it. */
   let qtyBeforeBurst = "";
@@ -328,9 +374,10 @@ async function mountCountLocation(root: HTMLElement, locationId: number) {
         ? renderCard("new", open, `<span class="state-pill">Not on list</span>`, "", true, false)
         : "";
 
+    const ordered = sort === "todo" ? toCountFirst(lines, (line) => line.countedQty !== null) : lines;
     linesEl.innerHTML =
       newCard +
-      lines
+      ordered
         .map((line) =>
           renderCard(
             String(line.quantId),
@@ -596,6 +643,13 @@ async function mountCountLocation(root: HTMLElement, locationId: number) {
     else closeCamera();
   });
   cameraClose.addEventListener("click", closeCamera);
+
+  bindSortControl(root, (next) => {
+    sort = next;
+    const qtyInput = linesEl.querySelector<HTMLInputElement>("#count-qty-input");
+    if (open && qtyInput) open.initialQty = qtyInput.value; // the open form survives the re-render
+    render();
+  });
 
   const hidScanner = new HidScanner({ onScan: handleScan });
   hidScanner.attach();
