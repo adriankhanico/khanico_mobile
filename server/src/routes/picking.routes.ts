@@ -9,6 +9,7 @@ import {
   getPickingLines,
   getPickingTypeSettings,
   getScanRules,
+  getUnreservedDemandLines,
   InvalidBinError,
   listBinsForLine,
   listOpenPickings,
@@ -92,6 +93,19 @@ pickingRouter.get("/:id/demand", async (req, res, next) => {
       return res.status(400).json({ error: "bad_request", message: "id must be an integer" });
     }
     res.json(await getPickingDemandLines(client, pickingId));
+  } catch (err) {
+    next(err);
+  }
+});
+
+pickingRouter.get("/:id/unreserved", async (req, res, next) => {
+  try {
+    const client = createOdooClientForUser(req.odoo!);
+    const pickingId = Number(req.params.id);
+    if (!Number.isInteger(pickingId)) {
+      return res.status(400).json({ error: "bad_request", message: "id must be an integer" });
+    }
+    res.json(await getUnreservedDemandLines(client, pickingId));
   } catch (err) {
     next(err);
   }

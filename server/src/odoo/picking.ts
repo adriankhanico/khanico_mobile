@@ -443,6 +443,19 @@ export async function getPickingDemandLines(client: OdooClient, pickingId: numbe
   }));
 }
 
+/**
+ * On a Ready transfer, the demand lines Odoo reserved nothing for (no stock), which
+ * getPickingLines can't show since they have no stock.move.line. Display-only, keyed by move id.
+ */
+export async function getUnreservedDemandLines(client: OdooClient, pickingId: number): Promise<PickingLine[]> {
+  const [moveLines, demand] = await Promise.all([
+    client.searchRead("stock.move.line", [["picking_id", "=", pickingId]], ["move_id"]),
+    getPickingDemandLines(client, pickingId),
+  ]);
+  const reservedMoveIds = new Set(moveLines.map((row: any) => row.move_id[0]));
+  return demand.filter((line) => !reservedMoveIds.has(line.id));
+}
+
 async function findProductIdByBarcode(client: OdooClient, barcode: string): Promise<number | null> {
   const products = await client.searchRead("product.product", [["barcode", "=", barcode]], ["id"], {
     limit: 1,

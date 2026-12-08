@@ -519,6 +519,8 @@ async function mountPickingDetail(root: HTMLElement, picking: Picking) {
   });
 
   let currentLines: PickingLine[] = [];
+  /** Products Odoo reserved nothing for (no stock): shown so nobody misses them, but not pickable. Keyed by move id. */
+  let unreservedLines: PickingLine[] = [];
   const invalidLineIds = new Set<number>();
   const pendingQtyByLineId = new Map<number, number>();
   /** The shelf last scanned: products scanned next are picked from it. */
@@ -544,7 +546,10 @@ async function mountPickingDetail(root: HTMLElement, picking: Picking) {
   }
 
   async function refreshLines() {
-    currentLines = await apiGet<PickingLine[]>(`/pickings/${picking.id}/lines`);
+    [currentLines, unreservedLines] = await Promise.all([
+      apiGet<PickingLine[]>(`/pickings/${picking.id}/lines`),
+      apiGet<PickingLine[]>(`/pickings/${picking.id}/unreserved`),
+    ]);
     invalidLineIds.clear();
     pendingQtyByLineId.clear();
     renderLines();
@@ -621,12 +626,43 @@ async function mountPickingDetail(root: HTMLElement, picking: Picking) {
             }
           </div>`;
       })
+      .join("") + unreservedLines
+      .map(
+        (line) => `
+          <div class="order-line-card picking-line-card unreserved-line">
+            <div class="picking-line-row">
+              <div>
+                <span class="line-name" data-info-move-id="${line.id}">${escapeHtml(splitProductDisplayName(line.productName).name)}</span>
+                ${lineCodeHtml(line.productName)}
+                ${
+                  line.productDescription && line.productDescription !== line.productName
+                    ? `<div class="line-description">${escapeHtml(line.productDescription)}</div>`
+                    : ""
+                }
+                ${renderPickingDescription(picking, line)}
+                <div class="muted line-sl">SL ${escapeHtml(line.productSl ?? "—")}</div>
+                <div class="muted line-locations">${escapeHtml(line.locationName)} → ${escapeHtml(line.locationDestName)}</div>
+              </div>
+              <span class="state-pill state-cancel">No stock</span>
+            </div>
+            <div class="picking-qty-row">
+              <span class="requested-qty shortfall">Requested: ${line.requestedQty} · none reserved</span>
+            </div>
+          </div>`
+      )
       .join("");
 
     linesEl.querySelectorAll<HTMLElement>("[data-info-line-id]").forEach((el) => {
       el.addEventListener("click", () => {
         const lineId = Number(el.dataset.infoLineId);
         const line = currentLines.find((l) => l.id === lineId)!;
+        openProductInfoModal(line.productId, line.productName);
+      });
+    });
+
+    linesEl.querySelectorAll<HTMLElement>("[data-info-move-id]").forEach((el) => {
+      el.addEventListener("click", () => {
+        const line = unreservedLines.find((l) => l.id === Number(el.dataset.infoMoveId))!;
         openProductInfoModal(line.productId, line.productName);
       });
     });
