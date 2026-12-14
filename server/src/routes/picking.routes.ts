@@ -1,6 +1,7 @@
-import { Router } from "express";
-import type { PickingStatusFilter, ScanRequest, TakeFromBinRequest } from "@khanico/shared";
+import { Router, type Response } from "express";
+import type { CreateReturnRequest, PickingStatusFilter, ScanRequest, TakeFromBinRequest } from "@khanico/shared";
 import { createOdooClientForUser } from "../odoo/client.js";
+import { createReturn, getRelatedReturns, getReturnableLines, ReturnNotAllowedError } from "../odoo/returns.js";
 import {
   getPicking,
   getPickLocationOptions,
@@ -353,6 +354,51 @@ pickingRouter.post("/:id/backorder/:wizardId", async (req, res, next) => {
     }
     const result = await resolveBackorder(client, pickingId, wizardId, createBackorder);
     res.json(result);
+  } catch (err) {
+    next(err);
+  }
+});
+
+function sendReturnNotAllowed(res: Response, err: ReturnNotAllowedError) {
+  return res
+    .status(err.forbidden ? 403 : 400)
+    .json({ error: err.forbidden ? "forbidden" : "not_returnable", message: err.message });
+}
+
+pickingRouter.get("/:id/return", async (req, res, next) => {
+  try {
+    const client = createOdooClientForUser(req.odoo!);
+    res.json(await getReturnableLines(client, Number(req.params.id)));
+  } catch (err) {
+    if (err instanceof ReturnNotAllowedError) return sendReturnNotAllowed(res, err);
+    next(err);
+  }
+});
+
+pickingRouter.post("/:id/return", async (req, res, next) => {
+  try {
+    const { lines, reason } = (req.body ?? {}) as CreateReturnRequest;
+    const validLines =
+      Array.isArray(lines) &&
+      lines.every((l) => Number.isInteger(l?.moveId) && typeof l.quantity === "number" && l.quantity >= 0);
+    if (!validLines || typeof reason !== "string" || !reason.trim()) {
+      return res.status(400).json({
+        error: "bad_request",
+        message: "lines must be [{ moveId, quantity }] and a reason is required",
+      });
+    }
+    const client = createOdooClientForUser(req.odoo!);
+    res.json(await createReturn(client, Number(req.params.id), lines, reason.trim()));
+  } catch (err) {
+    if (err instanceof ReturnNotAllowedError) return sendReturnNotAllowed(res, err);
+    next(err);
+  }
+});
+
+pickingRouter.get("/:id/related-returns", async (req, res, next) => {
+  try {
+    const client = createOdooClientForUser(req.odoo!);
+    res.json(await getRelatedReturns(client, Number(req.params.id)));
   } catch (err) {
     next(err);
   }

@@ -437,7 +437,8 @@ input[type="search"],
 input[type="text"],
 input[type="number"],
 input[type="password"],
-input[type="date"] {
+input[type="date"],
+textarea {
   width: 100%;
   padding: 0.7rem 0.85rem;
   font-size: 0.95rem;
@@ -458,7 +459,8 @@ input[type="date"] {
 
 input[type="search"]::placeholder,
 input[type="text"]::placeholder,
-input[type="password"]::placeholder {
+input[type="password"]::placeholder,
+textarea::placeholder {
   color: var(--placeholder);
 }
 
@@ -2128,4 +2130,12 @@ button:not(:disabled):active,
 
 .count-so-far {
   margin: 0 0 0.4rem;
+}
+
+.related-return {
+  margin-top: 0.25rem;
+}
+
+.related-return a {
+  font-weight: 600;
 }

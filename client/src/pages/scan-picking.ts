@@ -1,5 +1,10 @@
 import type {
   BackorderDecisionResult,
+  CreateReturnRequest,
+  CreateReturnResult,
+  RelatedReturns,
+  ReturnableLine,
+  ReturnLink,
   LocationOption,
   Picking,
   PickingLine,
@@ -75,7 +80,31 @@ function renderPickingHeaderMeta(picking: Picking): string {
         <div>Source: ${escapeHtml(picking.origin ?? "—")} · ${escapeHtml(picking.partnerName ?? "—")}</div>
         <div>${dateLabel}: ${escapeHtml(formatDateTime(pickingDisplayDate(picking)))}</div>
         <div>${escapeHtml(picking.locationName ?? "—")} → ${escapeHtml(picking.locationDestName ?? "—")}</div>
+        <div data-related-returns></div>
       </div>`;
+}
+
+function returnLinkHtml(link: ReturnLink): string {
+  return `<a href="#/picking/${link.pickingTypeId}/${link.id}">${escapeHtml(link.name)}</a>
+    <span class="state-pill state-${escapeHtml(link.state)}">${escapeHtml(STATE_LABELS[link.state] ?? link.state)}</span>`;
+}
+
+/** "Return of …" on a return, "Returned in …" on a transfer that has returns; each links to the other transfer. */
+async function showRelatedReturns(root: HTMLElement, picking: Picking) {
+  let related: RelatedReturns;
+  try {
+    related = await apiGet<RelatedReturns>(`/pickings/${picking.id}/related-returns`);
+  } catch {
+    return; // only extra info: the transfer itself still works without it
+  }
+  const slot = root.querySelector<HTMLElement>("[data-related-returns]");
+  if (!slot) return;
+  slot.innerHTML = [
+    related.returnOf ? `<div class="related-return">Return of ${returnLinkHtml(related.returnOf)}</div>` : "",
+    related.returns.length
+      ? `<div class="related-return">Returned in ${related.returns.map(returnLinkHtml).join(", ")}</div>`
+      : "",
+  ].join("");
 }
 
 function renderPickingRow(p: Picking): string {
@@ -421,6 +450,7 @@ async function mountReadOnlyPickingDetail(root: HTMLElement, picking: Picking) {
       ${renderPickingHeaderMeta(picking)}
 
       ${renderStatusBanner(picking)}
+      <div id="return-action"></div>
 
       ${loadFailed ? `<p class="error">Failed to load this transfer's items.</p>` : ""}
       ${!loadFailed && lines.length === 0 ? `<p class="muted">No items on this transfer.</p>` : ""}
@@ -462,6 +492,93 @@ async function mountReadOnlyPickingDetail(root: HTMLElement, picking: Picking) {
       openProductInfoModal(line.productId, line.productName);
     });
   });
+
+  void showRelatedReturns(root, picking);
+  if (picking.state === "done") void offerReturn(root, picking);
+}
+
+/** Done deliveries: a "Return products" button for users the server lets create returns. */
+async function offerReturn(root: HTMLElement, picking: Picking) {
+  let lines: ReturnableLine[];
+  try {
+    lines = await apiGet<ReturnableLine[]>(`/pickings/${picking.id}/return`);
+  } catch {
+    return; // not a delivery, or this user can't create returns
+  }
+  const slot = root.querySelector<HTMLElement>("#return-action");
+  if (!slot || !lines.some((l) => l.returnableQty > 0)) return;
+  slot.innerHTML = `<button type="button" class="btn-secondary">Return products</button>`;
+  slot.querySelector("button")!.addEventListener("click", () => mountReturnForm(root, picking, lines));
+}
+
+function mountReturnForm(root: HTMLElement, picking: Picking, lines: ReturnableLine[]) {
+  const returnable = lines.filter((l) => l.returnableQty > 0);
+  root.innerHTML = `
+    <section class="page">
+      <button id="back-to-transfer" type="button" class="link-btn">← Back to ${escapeHtml(picking.name)}</button>
+      <h2>Return ${escapeHtml(picking.name)}</h2>
+      ${renderPickingHeaderMeta(picking)}
+      <p class="muted">Enter how many of each product come back. Leave 0 for products that aren't returned.</p>
+      <div class="order-lines">
+        ${returnable
+          .map(
+            (l) => `
+              <div class="order-line-card picking-line-card">
+                <div class="picking-line-row">
+                  <div>
+                    <span class="line-name">${escapeHtml(splitProductDisplayName(l.productName).name)}</span>
+                    ${lineCodeHtml(l.productName)}
+                    <div class="muted">Returnable: ${l.returnableQty} ${escapeHtml(l.uomName)}</div>
+                  </div>
+                  <input type="number" class="qty-input" data-return-move-id="${l.moveId}" value="0" min="0"
+                    max="${l.returnableQty}" step="any" aria-label="Quantity to return" />
+                </div>
+              </div>`
+          )
+          .join("")}
+      </div>
+      <label for="return-reason">Return reason</label>
+      <textarea id="return-reason" rows="3" placeholder="Why is this coming back?"></textarea>
+      <p id="return-error" class="error hidden" role="alert"></p>
+      <button id="create-return-btn" type="button" class="btn-primary">Create return</button>
+    </section>
+  `;
+
+  root.querySelector<HTMLButtonElement>("#back-to-transfer")!.addEventListener("click", () => {
+    void mountReadOnlyPickingDetail(root, picking);
+  });
+
+  const errorEl = root.querySelector<HTMLElement>("#return-error")!;
+  const submitBtn = root.querySelector<HTMLButtonElement>("#create-return-btn")!;
+  submitBtn.addEventListener("click", async () => {
+    const body: CreateReturnRequest = {
+      reason: root.querySelector<HTMLTextAreaElement>("#return-reason")!.value.trim(),
+      lines: Array.from(root.querySelectorAll<HTMLInputElement>("[data-return-move-id]")).map((input) => ({
+        moveId: Number(input.dataset.returnMoveId),
+        quantity: Number(input.value) || 0,
+      })),
+    };
+    const problem = !body.lines.some((l) => l.quantity > 0)
+      ? "Enter a quantity to return for at least one product."
+      : !body.reason
+        ? "Enter a reason for this return."
+        : "";
+    errorEl.textContent = problem;
+    errorEl.classList.toggle("hidden", !problem);
+    if (problem) return;
+
+    submitBtn.disabled = true;
+    submitBtn.textContent = "Creating return…";
+    try {
+      const created = await apiPost<CreateReturnResult>(`/pickings/${picking.id}/return`, body);
+      navigateTo(`/picking/${created.pickingTypeId}/${created.pickingId}`);
+    } catch (err) {
+      errorEl.textContent = apiErrorMessage(err, "Couldn't create the return. Try again.");
+      errorEl.classList.remove("hidden");
+      submitBtn.disabled = false;
+      submitBtn.textContent = "Create return";
+    }
+  });
 }
 
 async function mountPickingDetail(root: HTMLElement, picking: Picking) {
@@ -499,8 +616,9 @@ async function mountPickingDetail(root: HTMLElement, picking: Picking) {
       <div id="validate-status"></div>
     </section>
   `;
+  void showRelatedReturns(root, picking);
 
-  const backBtn = root.querySelector<HTMLButtonElement>("#back-to-list")!;
+  const backBtn =root.querySelector<HTMLButtonElement>("#back-to-list")!;
   const scanInput = root.querySelector<HTMLInputElement>("#scan-input")!;
   const scanStatus = root.querySelector<HTMLDivElement>("#scan-status")!;
   const linesEl = root.querySelector<HTMLDivElement>("#picking-lines")!;

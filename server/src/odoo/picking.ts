@@ -73,7 +73,7 @@ interface AllowedScope {
  * enforce this on stock.picking.type itself, not on stock.picking — so it must be
  * applied explicitly here on every picking query.
  */
-async function getAllowedScope(client: OdooClient): Promise<AllowedScope> {
+export async function getAllowedScope(client: OdooClient): Promise<AllowedScope> {
   // Ventor 19 renamed allowed_picking_type_ids to allowed_operation_type_ids
   const typesField = (await hasField(client, "res.users", "allowed_operation_type_ids"))
     ? "allowed_operation_type_ids"
@@ -90,7 +90,7 @@ async function getAllowedScope(client: OdooClient): Promise<AllowedScope> {
   };
 }
 
-function applyScopeToDomain(domain: unknown[], scope: AllowedScope): unknown[] {
+export function applyScopeToDomain(domain: unknown[], scope: AllowedScope): unknown[] {
   const scoped = [...domain];
   if (scope.pickingTypeIds) {
     scoped.push(["picking_type_id", "in", scope.pickingTypeIds]);

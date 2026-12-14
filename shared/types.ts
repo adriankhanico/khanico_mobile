@@ -332,3 +332,45 @@ export interface ApiError {
   error: string;
   message: string;
 }
+
+/** A done delivery's move that can be (partly) returned. Quantities are in the move's unit. */
+export interface ReturnableLine {
+  moveId: number;
+  productId: number;
+  productName: string;
+  uomName: string;
+  deliveredQty: number;
+  /** Delivered less what earlier returns already took back. */
+  returnableQty: number;
+}
+
+export interface CreateReturnLine {
+  moveId: number;
+  quantity: number;
+}
+
+export interface CreateReturnRequest {
+  lines: CreateReturnLine[];
+  reason: string;
+}
+
+export interface CreateReturnResult {
+  pickingId: number;
+  pickingTypeId: number;
+  name: string;
+}
+
+/** A transfer linked to another by a return. */
+export interface ReturnLink {
+  id: number;
+  pickingTypeId: number;
+  name: string;
+  state: string;
+}
+
+export interface RelatedReturns {
+  /** The transfer this one returns, when it is a return. */
+  returnOf: ReturnLink | null;
+  /** Returns made from this transfer. */
+  returns: ReturnLink[];
+}
