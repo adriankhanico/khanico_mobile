@@ -1,5 +1,5 @@
 import type { Product } from "@khanico/shared";
-import { apiGet, isAdmin } from "../lib/api-client";
+import { apiGet, canSeePrices } from "../lib/api-client";
 import { createCameraScanner, type CameraScanner } from "../lib/scanner/camera-scanner";
 import { HidScanner } from "../lib/scanner/hid-scanner";
 import { icon } from "../lib/icons";
@@ -27,9 +27,9 @@ function renderResults(container: HTMLElement, products: Product[]) {
             <span>SL ${escapeHtml(p.sl ?? "—")}</span>
           </div>
           ${
-            isAdmin()
+            canSeePrices()
               ? `<div class="product-price-row">
-                  <span>$${p.listPrice.toFixed(2)}</span>
+                  <span>$${p.listPrice.toFixed(2)} excl. VAT</span>
                   <span class="muted">$${p.priceWithVat.toFixed(2)} incl. VAT</span>
                 </div>`
               : ""

@@ -1,5 +1,5 @@
 import "./styles/app.css";
-import { apiGet, apiPost, isCountsOnly, setCurrentUserCountsOnly, setCurrentUserIsAdmin, setCurrentUserName } from "./lib/api-client";
+import { apiGet, apiPost, isCountsOnly, setCurrentUserCanSeePrices, setCurrentUserCountsOnly, setCurrentUserIsAdmin, setCurrentUserName } from "./lib/api-client";
 import { mountAppMenu } from "./lib/app-menu";
 import { icon } from "./lib/icons";
 import { mountCountsRoute } from "./pages/counts";
@@ -157,11 +157,12 @@ async function boot() {
 
   const onLoginRoute = currentSegments()[0] === "login";
   try {
-    const me = await apiGet<{ uid: number; login: string; name: string; isAdmin: boolean; countsOnly: boolean }>(
+    const me = await apiGet<{ uid: number; login: string; name: string; isAdmin: boolean; countsOnly: boolean; canSeePrices: boolean }>(
       "/auth/me"
     );
     setCurrentUserIsAdmin(me.isAdmin);
     setCurrentUserCountsOnly(me.countsOnly);
+    setCurrentUserCanSeePrices(me.canSeePrices);
     setCurrentUserName(me.name);
     if (onLoginRoute) {
       window.location.hash = "/dashboard";

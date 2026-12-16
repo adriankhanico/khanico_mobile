@@ -48,7 +48,7 @@ inventoryRouter.get("/search", async (req, res, next) => {
     const client = createOdooClientForUser(req.odoo!);
     const query = String(req.query.q ?? "");
     const products = await searchProducts(client, query);
-    res.json(req.odooIsAdmin ? products : products.map(redactProductPrices));
+    res.json(req.odooCanSeePrices ? products : products.map(redactProductPrices));
   } catch (err) {
     next(err);
   }
@@ -65,7 +65,7 @@ inventoryRouter.get("/:productId/detail", async (req, res, next) => {
     if (!detail) {
       return res.status(404).json({ error: "not_found", message: "Product not found" });
     }
-    res.json(req.odooIsAdmin ? detail : redactProductPrices(detail));
+    res.json(req.odooCanSeePrices ? detail : redactProductPrices(detail));
   } catch (err) {
     next(err);
   }

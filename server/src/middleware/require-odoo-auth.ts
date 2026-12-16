@@ -6,6 +6,8 @@ declare global {
     interface Request {
       odoo?: OdooIdentity;
       odooIsAdmin?: boolean;
+      /** Admin or Sales user: gets real product sale prices. */
+      odooCanSeePrices?: boolean;
       /** Stock Counter without Inventory rights: only their assigned counts. */
       odooCountsOnly?: boolean;
     }
@@ -26,6 +28,7 @@ export function requireOdooAuth(req: Request, res: Response, next: NextFunction)
   session.lastUsedAt = new Date().toISOString();
   req.odoo = { uid: session.uid, password: session.password, db: session.db };
   req.odooIsAdmin = session.isAdmin;
+  req.odooCanSeePrices = session.canSeePrices ?? session.isAdmin;
   req.odooCountsOnly = session.countsOnly ?? false;
   next();
 }

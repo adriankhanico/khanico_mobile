@@ -106,6 +106,17 @@ export function isAdmin(): boolean {
   return currentUserIsAdmin;
 }
 
+/** Set once at boot from GET /auth/me: admins and Sales users see product sale prices. */
+let currentUserCanSeePrices = false;
+
+export function setCurrentUserCanSeePrices(value: boolean): void {
+  currentUserCanSeePrices = value;
+}
+
+export function canSeePrices(): boolean {
+  return currentUserCanSeePrices;
+}
+
 /** Set once at boot from GET /auth/me: a Stock Counter without Inventory rights sees only their counts. */
 let currentUserCountsOnly = false;
 

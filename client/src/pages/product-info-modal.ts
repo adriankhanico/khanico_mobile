@@ -1,5 +1,5 @@
 import type { LocationOption, ProductDetail } from "@khanico/shared";
-import { apiDelete, apiErrorMessage, apiGet, apiPost, apiPut, isAdmin } from "../lib/api-client";
+import { apiDelete, apiErrorMessage, apiGet, apiPost, apiPut, canSeePrices } from "../lib/api-client";
 import { icon } from "../lib/icons";
 import { HidScanner } from "../lib/scanner/hid-scanner";
 
@@ -77,8 +77,8 @@ export async function openProductInfoModal(productId: number, fallbackName: stri
         </div>
         <div><span class="muted">SL</span> ${escapeHtml(detail.sl ?? "—")}</div>
         ${
-          isAdmin()
-            ? `<div><span class="muted">List price</span> $${detail.listPrice.toFixed(2)}</div>
+          canSeePrices()
+            ? `<div><span class="muted">Price excl. VAT</span> $${detail.listPrice.toFixed(2)}</div>
                <div><span class="muted">Price incl. VAT</span> $${detail.priceWithVat.toFixed(2)}</div>`
             : ""
         }
