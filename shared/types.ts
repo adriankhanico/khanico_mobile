@@ -247,6 +247,12 @@ export interface CountLocation {
   lines: CountLine[];
 }
 
+/** A product counted on its own, across the internal locations it has stock lines in. */
+export interface CountProduct {
+  product: { id: number; name: string; defaultCode: string | null; barcodes: string[]; sl: string | null };
+  lines: CountLine[];
+}
+
 export interface SetCountRequest {
   locationId: number;
   productId: number;

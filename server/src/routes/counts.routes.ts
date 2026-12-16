@@ -1,7 +1,7 @@
 import { Router } from "express";
 import type { SetCountRequest } from "@khanico/shared";
 import { createOdooClientForUser } from "../odoo/client.js";
-import { getCountLocation, getMyCounts, InvalidCountError, setCount } from "../odoo/counts.js";
+import { getCountLocation, getCountProduct, getMyCounts, InvalidCountError, setCount } from "../odoo/counts.js";
 
 export const countsRouter = Router();
 
@@ -26,6 +26,26 @@ countsRouter.get("/location/:locationId", async (req, res, next) => {
       return res.status(404).json({ error: "not_found", message: "Location not found" });
     }
     res.json(countLocation);
+  } catch (err) {
+    next(err);
+  }
+});
+
+countsRouter.get("/product/:productId", async (req, res, next) => {
+  try {
+    // Stock Counters only count what's assigned to them
+    if (req.odooCountsOnly) {
+      return res.status(403).json({ error: "access_denied", message: "Your account can only count lines assigned to you." });
+    }
+    const productId = Number(req.params.productId);
+    if (!Number.isInteger(productId)) {
+      return res.status(400).json({ error: "bad_request", message: "productId must be an integer" });
+    }
+    const countProduct = await getCountProduct(createOdooClientForUser(req.odoo!), productId);
+    if (!countProduct) {
+      return res.status(404).json({ error: "not_found", message: "Product not found" });
+    }
+    res.json(countProduct);
   } catch (err) {
     next(err);
   }

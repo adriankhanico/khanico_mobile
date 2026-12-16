@@ -1,4 +1,4 @@
-import type { CountLine, CountLocation, SetCountRequest } from "@khanico/shared";
+import type { CountLine, CountLocation, CountProduct, SetCountRequest } from "@khanico/shared";
 import { hasField, type OdooClient } from "./client.js";
 import { allBarcodes, getAdditionalBarcodes } from "./multi-barcode.js";
 
@@ -112,6 +112,41 @@ export async function getCountLocation(client: OdooClient, locationId: number): 
   );
   return {
     location: { id: locations[0].id, name: locations[0].complete_name, barcode: locations[0].barcode || null },
+    lines: await toCountLines(client, quants),
+  };
+}
+
+/**
+ * Every internal-location line of one product, whoever it's assigned to, so an inventory
+ * user can count a product without a count being requested. Still blind: no on-hand quantity.
+ */
+export async function getCountProduct(client: OdooClient, productId: number): Promise<CountProduct | null> {
+  const products = await client.searchRead(
+    "product.product",
+    [["id", "=", productId]],
+    ["id", "display_name", "default_code", "barcode", "x_studio_sl"]
+  );
+  if (products.length === 0) return null;
+  const product = products[0];
+  const extraBarcodes = await getAdditionalBarcodes(client, [productId]);
+
+  const quants = await client.searchRead(
+    "stock.quant",
+    [
+      ["product_id", "=", productId],
+      ["location_id.usage", "=", "internal"],
+    ],
+    QUANT_FIELDS,
+    { order: "location_id, id" }
+  );
+  return {
+    product: {
+      id: product.id,
+      name: product.display_name,
+      defaultCode: product.default_code || null,
+      barcodes: allBarcodes(product.barcode || null, extraBarcodes.get(productId)),
+      sl: product.x_studio_sl || null,
+    },
     lines: await toCountLines(client, quants),
   };
 }

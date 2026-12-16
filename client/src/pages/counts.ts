@@ -1,4 +1,4 @@
-import type { CountLine, CountLocation, LocationOption, Product } from "@khanico/shared";
+import type { CountLine, CountLocation, CountProduct, LocationOption, Product } from "@khanico/shared";
 import { apiErrorMessage, apiGet, apiPost, isCountsOnly } from "../lib/api-client";
 import { createCameraScanner, type CameraScanner } from "../lib/scanner/camera-scanner";
 import { HidScanner } from "../lib/scanner/hid-scanner";
@@ -86,7 +86,7 @@ function onLeavePage(cleanup: () => void) {
 export function mountCountsRoute(root: HTMLElement, segments: string[]) {
   const locationId = Number(segments[0]);
   if (segments[0] && Number.isInteger(locationId)) {
-    mountCountLocation(root, locationId);
+    mountCountPage(root, "location", locationId);
   } else {
     mountCountList(root);
   }
@@ -96,18 +96,21 @@ async function mountCountList(root: HTMLElement) {
   root.innerHTML = `
     <section class="page">
       <h2>Stock Counts</h2>
-      <p class="muted">Counts assigned to you in Odoo. Scan a location to start counting.</p>
+      <p class="muted">Counts assigned to you in Odoo. Scan a location to start counting${
+        isCountsOnly() ? "" : ", or find any product to count it"
+      }.</p>
       <div class="search-row">
         <input
           id="count-location-search"
           type="search"
-          placeholder="Scan or search location"
+          placeholder="${isCountsOnly() ? "Scan or search location" : "Scan or search location or product"}"
           autocomplete="off"
           data-scan-target="true"
         />
       </div>
       <div id="count-location-status"></div>
       <div id="count-location-results" class="results"></div>
+      <div id="count-inline"></div>
       <h4>Assigned to you</h4>
       ${sortControlHtml(readCountSort(), "Location")}
       <div id="count-assigned" class="results"><p class="muted loading">Loading…</p></div>
@@ -118,19 +121,61 @@ async function mountCountList(root: HTMLElement) {
   const statusEl = root.querySelector<HTMLDivElement>("#count-location-status")!;
   const resultsEl = root.querySelector<HTMLDivElement>("#count-location-results")!;
   const assignedEl = root.querySelector<HTMLDivElement>("#count-assigned")!;
+  const inlineEl = root.querySelector<HTMLDivElement>("#count-inline")!;
+  let searchProducts: Product[] = [];
+  /** Takes scans while a product is open for counting below the search box. */
+  let inlineScan: ((code: string) => void) | null = null;
 
-  async function openLocationByCode(code: string) {
+  function closeInline(message = "") {
+    inlineScan = null;
+    inlineEl.replaceChildren();
+    statusEl.innerHTML = message;
+    searchInput.focus();
+  }
+
+  /** Counts a product right here, without leaving the list. */
+  async function openInline(productId: number, fromScan: boolean) {
+    searchInput.value = "";
+    resultsEl.innerHTML = "";
+    statusEl.innerHTML = "";
+    const box = document.createElement("div");
+    inlineEl.replaceChildren(box);
+    inlineScan = null;
+    const scan = await mountCountPage(box, "product", productId, {
+      fromScan,
+      onDone: closeInline,
+      onOtherProduct: (id) => openInline(id, true),
+    });
+    if (box.isConnected) inlineScan = scan;
+  }
+
+  /** Locations, and for inventory users products too (a Stock Counter only counts what's assigned). */
+  function searchBoth(query: string) {
+    const q = encodeURIComponent(query);
+    return Promise.all([
+      apiGet<LocationOption[]>(`/inventory/locations/search?q=${q}`),
+      isCountsOnly() ? Promise.resolve([] as Product[]) : apiGet<Product[]>(`/inventory/search?q=${q}`),
+    ]);
+  }
+
+  async function openByCode(code: string, fromScan: boolean) {
     statusEl.innerHTML = "";
     try {
-      const locations = await apiGet<LocationOption[]>(`/inventory/locations/search?q=${encodeURIComponent(code)}`);
-      const match = locations.find((loc) => loc.barcode === code) ?? (locations.length === 1 ? locations[0] : null);
-      if (match) {
-        window.location.hash = `/counts/${match.id}`;
+      const [locations, products] = await searchBoth(code);
+      const location = locations.find((loc) => loc.barcode === code);
+      const product = products.find((p) => matchesCode(code, ...p.barcodes, p.defaultCode, p.sl));
+      if (location) {
+        window.location.hash = `/counts/${location.id}`;
+      } else if (product) {
+        openInline(product.id, fromScan);
+      } else if (locations.length + products.length === 1) {
+        if (locations.length) window.location.hash = `/counts/${locations[0].id}`;
+        else openInline(products[0].id, false);
       } else {
-        statusEl.innerHTML = `<p class="error">No location found for ${escapeHtml(code)}.</p>`;
+        statusEl.innerHTML = `<p class="error">Nothing found for ${escapeHtml(code)}.</p>`;
       }
     } catch (err) {
-      statusEl.innerHTML = `<p class="error">${escapeHtml(apiErrorMessage(err, "Location lookup failed."))}</p>`;
+      statusEl.innerHTML = `<p class="error">${escapeHtml(apiErrorMessage(err, "Lookup failed."))}</p>`;
     }
   }
 
@@ -144,30 +189,52 @@ async function mountCountList(root: HTMLElement) {
         return;
       }
       try {
-        const locations = await apiGet<LocationOption[]>(`/inventory/locations/search?q=${encodeURIComponent(query)}`);
+        const [locations, products] = await searchBoth(query);
+        searchProducts = products;
         resultsEl.innerHTML =
-          locations.length > 0
+          locations.length + products.length > 0
             ? locations
                 .map((loc) => `<a href="#/counts/${loc.id}" class="result-row">${escapeHtml(loc.name)}</a>`)
+                .join("") +
+              products
+                .map(
+                  (p) => `
+                    <div class="result-row" data-count-product-id="${p.id}">
+                      <strong>${escapeHtml(p.name)}</strong>
+                      ${productMetaHtml({ productCode: p.defaultCode, productSl: p.sl })}
+                    </div>`
+                )
                 .join("")
-            : `<p class="muted">No matching locations.</p>`;
+            : `<p class="muted">No matches.</p>`;
       } catch {
-        resultsEl.innerHTML = `<p class="error">Location search failed.</p>`;
+        resultsEl.innerHTML = `<p class="error">Search failed.</p>`;
       }
     }, 250);
   });
 
+  resultsEl.addEventListener("click", (e) => {
+    const row = (e.target as HTMLElement).closest<HTMLElement>("[data-count-product-id]");
+    const product = row && searchProducts.find((p) => p.id === Number(row.dataset.countProductId));
+    if (product) openInline(product.id, false);
+  });
+
   searchInput.addEventListener("keydown", (e) => {
     if (e.key === "Enter" && !e.defaultPrevented && searchInput.value.trim()) {
-      openLocationByCode(searchInput.value.trim());
+      openByCode(searchInput.value.trim(), false);
     }
   });
 
   const hidScanner = new HidScanner({
     onScan: (code) => {
+      if (inlineScan) {
+        // the open product takes the scan: another unit of it, a location to count it in, or the next product
+        searchInput.value = "";
+        inlineScan(code);
+        return;
+      }
       searchInput.value = "";
       resultsEl.innerHTML = "";
-      openLocationByCode(code);
+      openByCode(code, true);
     },
   });
   hidScanner.attach();
@@ -225,9 +292,11 @@ async function mountCountList(root: HTMLElement) {
   bindSortControl(root, renderAssigned);
 }
 
-/** The line whose count form is open: an assigned line, or (quantId null) a product that isn't on the list. */
+/** The line whose count form is open: a listed line, or (quantId null) a product/location pair that isn't listed. */
 interface OpenCount {
   quantId: number | null;
+  locationId: number;
+  locationName: string;
   productId: number;
   productName: string;
   productCode: string | null;
@@ -238,31 +307,75 @@ interface OpenCount {
   countedSoFar: number | null;
 }
 
-async function mountCountLocation(root: HTMLElement, locationId: number) {
-  root.innerHTML = `<section class="page"><p class="muted loading">Loading…</p></section>`;
+function productMetaHtml(item: { productCode: string | null; productSl: string | null }): string {
+  return `
+    <div class="product-meta">
+      ${partNumberHtml(item.productCode)}
+      <span>SL ${escapeHtml(item.productSl ?? "—")}</span>
+    </div>`;
+}
 
-  let data: CountLocation;
+/** A product counted in a card on the Stock Counts list; the list's scanner hands it its scans. */
+interface InlineCount {
+  /** The product was opened by scanning it, so one is already counted. */
+  fromScan: boolean;
+  /** Close the card, with a status message for the list. */
+  onDone: (message?: string) => void;
+  /** Another product was scanned with no count open: count that one instead. */
+  onOtherProduct: (productId: number) => void;
+}
+
+/**
+ * "location": the page of lines assigned to you in one location; scan or search products to count them.
+ * "product": a card on the list with every stock line of one product (inventory users only); scan or
+ * search the location you're counting it in.
+ * Returns the scan handler of an inline card once it's loaded (null on failure); a page scans itself.
+ */
+async function mountCountPage(
+  root: HTMLElement,
+  kind: "location" | "product",
+  id: number,
+  inline?: InlineCount
+): Promise<((code: string) => void) | null> {
+  const backHtml = inline
+    ? `<button type="button" class="link-btn" id="count-inline-close">✕ Close</button>`
+    : `<a href="#/counts" class="link-btn">← All counts</a>`;
+  const shell = (html: string) =>
+    inline ? `<div class="count-inline">${html}</div>` : `<section class="page">${html}</section>`;
+  const bindClose = () => root.querySelector("#count-inline-close")?.addEventListener("click", () => inline!.onDone());
+
+  root.innerHTML = shell(`<p class="muted loading">Loading…</p>`);
+
+  let data: CountLocation | CountProduct;
   try {
-    data = await apiGet<CountLocation>(`/counts/location/${locationId}`);
+    data = await apiGet<CountLocation | CountProduct>(`/counts/${kind}/${id}`);
   } catch (err) {
-    root.innerHTML = `
-      <section class="page">
-        <a href="#/counts" class="link-btn">← All counts</a>
-        <p class="error">${escapeHtml(apiErrorMessage(err, "Failed to load this location."))}</p>
-      </section>`;
-    return;
+    root.innerHTML = shell(`
+      ${backHtml}
+      <p class="error">${escapeHtml(apiErrorMessage(err, `Failed to load this ${kind}.`))}</p>`);
+    bindClose();
+    return null;
   }
+  if (!root.isConnected) return null; // left the page, or picked another product, while loading
+  const pageLocation = "location" in data ? data.location : null;
+  const pageProduct = "product" in data ? data.product : null;
 
-  root.innerHTML = `
-    <section class="page">
-      <a href="#/counts" class="link-btn">← All counts</a>
-      <h2>${escapeHtml(data.location.name)}</h2>
+  root.innerHTML = shell(`
+      ${backHtml}
+      ${inline ? `<h3>${escapeHtml(pageProduct!.name)}</h3>` : `<h2>${escapeHtml(pageLocation ? pageLocation.name : pageProduct!.name)}</h2>`}
+      ${pageProduct ? productMetaHtml({ productCode: pageProduct.defaultCode, productSl: pageProduct.sl }) : ""}
       <p class="muted" id="count-progress"></p>
       <div class="search-row">
         <input
           id="count-scan-input"
           type="search"
-          placeholder="${isCountsOnly() ? "Scan a product on your list" : "Scan or search product"}"
+          placeholder="${
+            pageProduct
+              ? "Add a location: scan or search"
+              : isCountsOnly()
+                ? "Scan a product on your list"
+                : "Scan or search product"
+          }"
           autocomplete="off"
           data-scan-target="true"
         />
@@ -274,10 +387,9 @@ async function mountCountLocation(root: HTMLElement, locationId: number) {
       </div>
       <div id="count-scan-status"></div>
       <div id="count-search-results" class="results"></div>
-      ${sortControlHtml(readCountSort(), "Due date")}
-      <div id="count-lines" class="results"></div>
-    </section>
-  `;
+      ${inline ? "" : sortControlHtml(readCountSort(), "Due date")}
+      <div id="count-lines" class="results"></div>`);
+  bindClose();
 
   const progressEl = root.querySelector<HTMLParagraphElement>("#count-progress")!;
   const scanInput = root.querySelector<HTMLInputElement>("#count-scan-input")!;
@@ -295,6 +407,7 @@ async function mountCountLocation(root: HTMLElement, locationId: number) {
   /** Quantity field value from before the current keystroke burst, to undo a scan typed into it. */
   let qtyBeforeBurst = "";
   let searchResults: Product[] = [];
+  let locationResults: LocationOption[] = [];
 
   function setStatus(html: string) {
     const formStatus = linesEl.querySelector<HTMLDivElement>("#count-form-status");
@@ -339,22 +452,20 @@ async function mountCountLocation(root: HTMLElement, locationId: number) {
 
   function renderCard(
     key: string,
-    item: { productName: string; productCode: string | null; productSl: string | null },
+    item: { productName: string; productCode: string | null; productSl: string | null; locationName: string },
     stateHtml: string,
     extraHtml: string,
     isOpen: boolean,
     done: boolean
   ): string {
+    // a product page's cards are its locations; a location page's cards are products
     return `
       <div class="count-line ${done ? "count-line-done" : ""} ${isOpen ? "count-line-open" : ""}" data-count-key="${key}">
         <div class="product-card-top">
-          <div class="product-name">${escapeHtml(item.productName)}</div>
+          <div class="product-name">${escapeHtml(pageProduct ? item.locationName : item.productName)}</div>
           ${stateHtml}
         </div>
-        <div class="product-meta">
-          ${partNumberHtml(item.productCode)}
-          <span>SL ${escapeHtml(item.productSl ?? "—")}</span>
-        </div>
+        ${pageProduct ? "" : productMetaHtml(item)}
         ${extraHtml}
         ${isOpen ? renderForm() : ""}
       </div>`;
@@ -364,14 +475,16 @@ async function mountCountLocation(root: HTMLElement, locationId: number) {
     const counted = lines.filter((line) => line.countedQty !== null).length;
     progressEl.textContent =
       lines.length > 0
-        ? `${counted} of ${lines.length} counted`
-        : isCountsOnly()
-          ? "Nothing assigned to you here."
-          : "Nothing assigned to you here — scan a product to count it.";
+        ? `${counted} of ${lines.length} counted by you`
+        : pageProduct
+          ? "No stock lines for this product — scan the location you're counting it in."
+          : isCountsOnly()
+            ? "Nothing assigned to you here."
+            : "Nothing assigned to you here — scan a product to count it.";
 
     const newCard =
       open && open.quantId === null
-        ? renderCard("new", open, `<span class="state-pill">Not on list</span>`, "", true, false)
+        ? renderCard("new", open, `<span class="state-pill">${pageProduct ? "New location" : "Not on list"}</span>`, "", true, false)
         : "";
 
     const ordered = sort === "todo" ? toCountFirst(lines, (line) => line.countedQty !== null) : lines;
@@ -436,7 +549,7 @@ async function mountCountLocation(root: HTMLElement, locationId: number) {
     setStatus("Saving…");
     try {
       const saved = await apiPost<CountLine>("/counts", {
-        locationId,
+        locationId: open.locationId,
         productId: open.productId,
         quantId: open.quantId ?? undefined,
         countedQty: qty,
@@ -445,6 +558,13 @@ async function mountCountLocation(root: HTMLElement, locationId: number) {
       if (index >= 0) lines[index] = saved;
       else lines.unshift(saved);
       open = null;
+      if (inline) {
+        closeCamera();
+        inline.onDone(
+          `<p class="success">Saved ${escapeHtml(saved.productName)} in ${escapeHtml(saved.locationName)}: ${formatQty(qty)}</p>`
+        );
+        return;
+      }
       render();
       scanStatusEl.innerHTML = `<p class="success">Saved ${escapeHtml(saved.productName)}: ${formatQty(qty)}</p>`;
       (document.activeElement as HTMLElement | null)?.blur();
@@ -457,6 +577,8 @@ async function mountCountLocation(root: HTMLElement, locationId: number) {
   function openLine(line: CountLine, fromScan: boolean) {
     open = {
       quantId: line.quantId,
+      locationId: line.locationId,
+      locationName: line.locationName,
       productId: line.productId,
       productName: line.productName,
       productCode: line.productCode,
@@ -480,6 +602,8 @@ async function mountCountLocation(root: HTMLElement, locationId: number) {
     }
     open = {
       quantId: null,
+      locationId: pageLocation!.id,
+      locationName: pageLocation!.name,
       productId: product.id,
       productName: product.name,
       productCode: product.defaultCode,
@@ -492,16 +616,57 @@ async function mountCountLocation(root: HTMLElement, locationId: number) {
     render();
   }
 
-  async function resolveCode(code: string) {
-    const matches = lines.filter((line) => matchesCode(code, ...line.productBarcodes, line.productCode, line.productSl));
-    if (matches.length === 1) {
+  /** Product page: count it in this location, on its line there or a new one. */
+  function openLocation(location: LocationOption) {
+    const here = lines.filter((line) => line.locationId === location.id);
+    if (here.length === 1) {
       scanStatusEl.innerHTML = "";
-      openLine(matches[0], true);
+      openLine(here[0], false);
       return;
     }
-    if (matches.length > 1) {
-      scanStatusEl.innerHTML = `<p class="muted">This product has ${matches.length} lines here (different lots) — tap the one you're counting.</p>`;
+    if (here.length > 1) {
+      scanStatusEl.innerHTML = `<p class="muted">This location has ${here.length} lines (different lots) — tap the one you're counting.</p>`;
       return;
+    }
+    const product = pageProduct!;
+    open = {
+      quantId: null,
+      locationId: location.id,
+      locationName: location.name,
+      productId: product.id,
+      productName: product.name,
+      productCode: product.defaultCode,
+      productBarcodes: product.barcodes,
+      productSl: product.sl,
+      initialQty: "",
+      countedSoFar: null,
+    };
+    scanStatusEl.innerHTML = "";
+    render();
+  }
+
+  async function resolveCode(code: string) {
+    if (pageProduct) {
+      if (matchesCode(code, ...pageProduct.barcodes, pageProduct.defaultCode, pageProduct.sl)) {
+        if (lines.length === 1) {
+          scanStatusEl.innerHTML = "";
+          openLine(lines[0], true);
+        } else {
+          scanStatusEl.innerHTML = `<p class="muted">Scan or pick the location you're counting it in first.</p>`;
+        }
+        return;
+      }
+    } else {
+      const matches = lines.filter((line) => matchesCode(code, ...line.productBarcodes, line.productCode, line.productSl));
+      if (matches.length === 1) {
+        scanStatusEl.innerHTML = "";
+        openLine(matches[0], true);
+        return;
+      }
+      if (matches.length > 1) {
+        scanStatusEl.innerHTML = `<p class="muted">This product has ${matches.length} lines here (different lots) — tap the one you're counting.</p>`;
+        return;
+      }
     }
 
     scanStatusEl.innerHTML = `<p class="muted">Looking up ${escapeHtml(code)}…</p>`;
@@ -514,12 +679,17 @@ async function mountCountLocation(root: HTMLElement, locationId: number) {
       const location = locations.find((loc) => loc.barcode === code);
       if (location) {
         scanStatusEl.innerHTML = "";
-        if (location.id !== locationId) window.location.hash = `/counts/${location.id}`;
+        if (pageProduct) openLocation(location);
+        else if (location.id !== pageLocation!.id) window.location.hash = `/counts/${location.id}`;
         return;
       }
       const product = products.find((p) => matchesCode(code, ...p.barcodes, p.defaultCode, p.sl));
       if (product) {
-        openProduct(product, true);
+        if (inline) {
+          closeCamera();
+          inline.onOtherProduct(product.id);
+        }
+        else openProduct(product, true);
         return;
       }
       scanStatusEl.innerHTML = isCountsOnly()
@@ -573,6 +743,16 @@ async function mountCountLocation(root: HTMLElement, locationId: number) {
         return;
       }
       try {
+        if (pageProduct) {
+          locationResults = await apiGet<LocationOption[]>(`/inventory/locations/search?q=${encodeURIComponent(query)}`);
+          searchResultsEl.innerHTML =
+            locationResults.length > 0
+              ? locationResults
+                  .map((loc) => `<div class="result-row" data-search-location-id="${loc.id}">${escapeHtml(loc.name)}</div>`)
+                  .join("")
+              : `<p class="muted">No matching locations.</p>`;
+          return;
+        }
         searchResults = await apiGet<Product[]>(`/inventory/search?q=${encodeURIComponent(query)}`);
         searchResultsEl.innerHTML =
           searchResults.length > 0
@@ -590,7 +770,7 @@ async function mountCountLocation(root: HTMLElement, locationId: number) {
                 .join("")
             : `<p class="muted">No matching products.</p>`;
       } catch {
-        searchResultsEl.innerHTML = `<p class="error">Product search failed.</p>`;
+        searchResultsEl.innerHTML = `<p class="error">Search failed.</p>`;
       }
     }, 250);
   });
@@ -605,6 +785,14 @@ async function mountCountLocation(root: HTMLElement, locationId: number) {
   });
 
   searchResultsEl.addEventListener("click", (e) => {
+    const locationRow = (e.target as HTMLElement).closest<HTMLElement>("[data-search-location-id]");
+    const location = locationRow && locationResults.find((loc) => loc.id === Number(locationRow.dataset.searchLocationId));
+    if (location) {
+      scanInput.value = "";
+      searchResultsEl.innerHTML = "";
+      openLocation(location);
+      return;
+    }
     const row = (e.target as HTMLElement).closest<HTMLElement>("[data-search-product-id]");
     if (!row) return;
     const product = searchResults.find((p) => p.id === Number(row.dataset.searchProductId));
@@ -644,6 +832,18 @@ async function mountCountLocation(root: HTMLElement, locationId: number) {
   });
   cameraClose.addEventListener("click", closeCamera);
 
+  if (inline) {
+    root.querySelector("#count-inline-close")?.addEventListener("click", closeCamera);
+    onLeavePage(closeCamera);
+    if (lines.length === 1) {
+      openLine(lines[0], inline.fromScan); // the usual case: straight to the quantity
+    } else {
+      render();
+      if (lines.length === 0) scanInput.focus();
+    }
+    return handleScan;
+  }
+
   bindSortControl(root, (next) => {
     sort = next;
     const qtyInput = linesEl.querySelector<HTMLInputElement>("#count-qty-input");
@@ -659,4 +859,5 @@ async function mountCountLocation(root: HTMLElement, locationId: number) {
   });
 
   render();
+  return null;
 }
