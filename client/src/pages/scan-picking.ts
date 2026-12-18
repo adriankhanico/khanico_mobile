@@ -582,7 +582,8 @@ function mountReturnForm(root: HTMLElement, picking: Picking, lines: ReturnableL
 }
 
 async function mountPickingDetail(root: HTMLElement, picking: Picking) {
-  if (picking.state === "done" || picking.state === "cancel" || NOT_READY_STATES.includes(picking.state)) {
+  // "confirmed" (nothing reserved) still opens for picking: its lines get "Select location" for stock outside Main
+  if (picking.state === "done" || picking.state === "cancel" || (picking.state !== "confirmed" && NOT_READY_STATES.includes(picking.state))) {
     await mountReadOnlyPickingDetail(root, picking);
     return;
   }
@@ -709,10 +710,10 @@ async function mountPickingDetail(root: HTMLElement, picking: Picking) {
                 }
                 ${
                   line.needsLocation
-                    ? `<button type="button" class="btn-secondary pick-select-location" data-select-location-id="${line.id}">
+                    ? `<button type="button" class="btn-secondary pick-select-location" data-select-location="lines/${line.id}">
                         Select location
                       </button>
-                      <div class="pick-location-panel" data-location-panel="${line.id}" hidden></div>`
+                      <div class="pick-location-panel" data-location-panel="lines/${line.id}" hidden></div>`
                     : ""
                 }
               </div>
@@ -760,8 +761,12 @@ async function mountPickingDetail(root: HTMLElement, picking: Picking) {
                 ${renderPickingDescription(picking, line)}
                 <div class="muted line-sl">SL ${escapeHtml(line.productSl ?? "—")}</div>
                 <div class="muted line-locations">${escapeHtml(line.locationName)} → ${escapeHtml(line.locationDestName)}</div>
+                <button type="button" class="btn-secondary pick-select-location" data-select-location="moves/${line.id}">
+                  Select location
+                </button>
+                <div class="pick-location-panel" data-location-panel="moves/${line.id}" hidden></div>
               </div>
-              <span class="state-pill state-cancel">No stock</span>
+              <span class="state-pill state-cancel">Not reserved</span>
             </div>
             <div class="picking-qty-row">
               <span class="requested-qty shortfall">Requested: ${line.requestedQty} · none reserved</span>
@@ -821,8 +826,8 @@ async function mountPickingDetail(root: HTMLElement, picking: Picking) {
       });
     });
 
-    linesEl.querySelectorAll<HTMLButtonElement>("[data-select-location-id]").forEach((btn) => {
-      btn.addEventListener("click", () => openLocationPanel(Number(btn.dataset.selectLocationId), btn));
+    linesEl.querySelectorAll<HTMLButtonElement>("[data-select-location]").forEach((btn) => {
+      btn.addEventListener("click", () => openLocationPanel(btn.dataset.selectLocation!, btn));
     });
 
     linesEl.querySelectorAll<HTMLButtonElement>("[data-toggle-picked-id]").forEach((btn) => {
@@ -850,14 +855,15 @@ async function mountPickingDetail(root: HTMLElement, picking: Picking) {
   }
 
   /** Pick Main First: choose where a line short in Main takes the rest from. */
-  async function openLocationPanel(lineId: number, openBtn: HTMLButtonElement) {
-    const panel = linesEl.querySelector<HTMLDivElement>(`[data-location-panel="${lineId}"]`)!;
+  /** `target` is "lines/<move line id>", or "moves/<move id>" for a product nothing was reserved for. */
+  async function openLocationPanel(target: string, openBtn: HTMLButtonElement) {
+    const panel = linesEl.querySelector<HTMLDivElement>(`[data-location-panel="${target}"]`)!;
     openBtn.hidden = true;
     panel.hidden = false;
     panel.textContent = "Loading locations…";
     let options: PickLocationOptions;
     try {
-      options = await apiGet<PickLocationOptions>(`/pickings/${picking.id}/lines/${lineId}/location-options`);
+      options = await apiGet<PickLocationOptions>(`/pickings/${picking.id}/${target}/location-options`);
     } catch (err) {
       panel.innerHTML = `<span class="error">${escapeHtml(apiErrorMessage(err, "Failed to load locations."))}</span>`;
       openBtn.hidden = false;
@@ -935,7 +941,7 @@ async function mountPickingDetail(root: HTMLElement, picking: Picking) {
       }
       takeBtn.disabled = true;
       try {
-        await apiPost(`/pickings/${picking.id}/lines/${lineId}/select-location`, { locationId, quantity });
+        await apiPost(`/pickings/${picking.id}/${target}/select-location`, { locationId, quantity });
         await refreshLines();
       } catch (err) {
         errorEl.innerHTML = `<span class="error">${escapeHtml(apiErrorMessage(err, "Failed to reserve."))}</span>`;
@@ -1064,10 +1070,10 @@ async function mountPickingDetail(root: HTMLElement, picking: Picking) {
     validateStatus.innerHTML = `
       <div class="backorder-prompt">
         <p>
-          These products are short in Main, or picked from more than one location or not from Main.
-          Double-check the locations (or use "Select location"); anything not picked can go on a backorder:
-          <strong>${escapeHtml(products)}</strong>
+          Check the locations below (or use "Select location"); anything not picked can go on a backorder.
+          A location short of stock will go negative if you validate anyway.
         </p>
+        <p><strong style="white-space: pre-line">${escapeHtml(products)}</strong></p>
         <div class="backorder-actions">
           <button type="button" id="locations-checked-btn" class="btn-primary">Locations checked, validate</button>
           <button type="button" id="locations-back-btn" class="btn-secondary">Go back</button>

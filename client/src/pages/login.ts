@@ -36,7 +36,8 @@ export function mountLogin(root: HTMLElement) {
         login: usernameInput.value.trim(),
         password: passwordInput.value,
       });
-      window.location.hash = "/dashboard";
+      // replace, so Back from Home doesn't return to the sign-in page
+      window.location.replace("#/dashboard");
       window.location.reload();
     } catch {
       errorEl.innerHTML = `<p class="error">Invalid username or password.</p>`;

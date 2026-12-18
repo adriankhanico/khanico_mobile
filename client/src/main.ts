@@ -1,5 +1,5 @@
 import "./styles/app.css";
-import { apiGet, apiPost, isCountsOnly, setCurrentUserCanSeePrices, setCurrentUserCountsOnly, setCurrentUserIsAdmin, setCurrentUserName } from "./lib/api-client";
+import { apiGet, apiPost, getCurrentUserName, isCountsOnly, setCurrentUserCanSeePrices, setCurrentUserCountsOnly, setCurrentUserIsAdmin, setCurrentUserName } from "./lib/api-client";
 import { mountAppMenu } from "./lib/app-menu";
 import { icon } from "./lib/icons";
 import { mountCountsRoute } from "./pages/counts";
@@ -45,6 +45,7 @@ async function logout() {
   } catch {
     // ignore — redirect regardless
   }
+  setCurrentUserName("");
   window.location.hash = "/login";
   window.location.reload();
 }
@@ -73,6 +74,11 @@ function render() {
   const segments = currentSegments();
   const [prefix, ...rest] = segments;
 
+  if (prefix === "login" && getCurrentUserName()) {
+    // Back from Home lands on the old sign-in entry: still signed in, so go straight back
+    window.location.replace("#/dashboard");
+    return;
+  }
   if (prefix === "login") {
     document.querySelector<HTMLElement>(".app-header")?.classList.add("hidden");
     document.querySelector<HTMLElement>(".bottom-nav")?.classList.add("hidden");
@@ -165,7 +171,7 @@ async function boot() {
     setCurrentUserCanSeePrices(me.canSeePrices);
     setCurrentUserName(me.name);
     if (onLoginRoute) {
-      window.location.hash = "/dashboard";
+      window.location.replace("#/dashboard");
     }
   } catch {
     if (!onLoginRoute) {

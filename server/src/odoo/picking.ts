@@ -756,8 +756,14 @@ function isBackorderWizardAction(value: unknown): value is BackorderWizardAction
   );
 }
 
-/** The move behind a line, or null if the line isn't on this picking. */
-async function moveIdForLine(client: OdooClient, pickingId: number, lineId: number): Promise<number | null> {
+/** "lines" = a move line id, "moves" = a move id (a product nothing was reserved for). */
+export type PickTarget = "lines" | "moves";
+
+async function moveIdForLine(client: OdooClient, pickingId: number, lineId: number, kind: PickTarget = "lines"): Promise<number | null> {
+  if (kind === "moves") {
+    const moves = await client.searchRead("stock.move", [["id", "=", lineId], ["picking_id", "=", pickingId]], ["id"]);
+    return moves[0]?.id ?? null;
+  }
   const rows = await client.searchRead(
     "stock.move.line",
     [
@@ -773,9 +779,10 @@ async function moveIdForLine(client: OdooClient, pickingId: number, lineId: numb
 export async function getPickLocationOptions(
   client: OdooClient,
   pickingId: number,
-  lineId: number
+  lineId: number,
+  kind: PickTarget = "lines"
 ): Promise<PickLocationOptions | null> {
-  const moveId = await moveIdForLine(client, pickingId, lineId);
+  const moveId = await moveIdForLine(client, pickingId, lineId, kind);
   if (moveId === null) return null;
   const options = await client.executeKw<PickLocationOptions>("stock.move", "khanico_location_options", [[moveId]]);
   // Barcodes let the picker scan the shelf instead of tapping it
@@ -791,9 +798,10 @@ export async function selectPickLocation(
   pickingId: number,
   lineId: number,
   locationId: number,
-  quantity: number
+  quantity: number,
+  kind: PickTarget = "lines"
 ): Promise<boolean> {
-  const moveId = await moveIdForLine(client, pickingId, lineId);
+  const moveId = await moveIdForLine(client, pickingId, lineId, kind);
   if (moveId === null) return false;
   const wizardId = await client.executeKw<number>("khanico.pick.location.select", "create", [
     { move_id: moveId, location_id: locationId, quantity },

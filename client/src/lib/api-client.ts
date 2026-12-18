@@ -34,6 +34,7 @@ async function request<T>(path: string, init: RequestInit): Promise<T> {
   }
 
   if (res.status === 401 && !path.startsWith("/auth/")) {
+    currentUserName = ""; // signed out: let the sign-in page show
     window.location.hash = "/login";
     throw new ApiError(401, `${init.method ?? "GET"} ${path} failed: 401`, false);
   }

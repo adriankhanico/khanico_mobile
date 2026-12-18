@@ -6,6 +6,7 @@ import {
   getPicking,
   getPickLocationOptions,
   selectPickLocation,
+  type PickTarget,
   getPickingDemandLines,
   getPickingLines,
   getPickingTypeSettings,
@@ -265,14 +266,18 @@ pickingRouter.post("/:id/lines/:lineId/quantity", async (req, res, next) => {
   }
 });
 
-pickingRouter.get("/:id/lines/:lineId/location-options", async (req, res, next) => {
+// "lines/:lineId" for a reserved line, "moves/:lineId" (a move id) for a product nothing was reserved for
+const pickTarget = (kind: string): PickTarget | null => (kind === "lines" || kind === "moves" ? kind : null);
+
+pickingRouter.get("/:id/:kind/:lineId/location-options", async (req, res, next) => {
   try {
     const client = createOdooClientForUser(req.odoo!);
     const lineId = Number(req.params.lineId);
-    if (!Number.isInteger(lineId)) {
+    const kind = pickTarget(req.params.kind);
+    if (!Number.isInteger(lineId) || !kind) {
       return res.status(400).json({ error: "bad_request", message: "lineId must be an integer" });
     }
-    const options = await getPickLocationOptions(client, Number(req.params.id), lineId);
+    const options = await getPickLocationOptions(client, Number(req.params.id), lineId, kind);
     if (!options) return res.status(404).json({ error: "not_found", message: "Line not found on this transfer" });
     res.json(options);
   } catch (err) {
@@ -280,18 +285,19 @@ pickingRouter.get("/:id/lines/:lineId/location-options", async (req, res, next) 
   }
 });
 
-pickingRouter.post("/:id/lines/:lineId/select-location", async (req, res, next) => {
+pickingRouter.post("/:id/:kind/:lineId/select-location", async (req, res, next) => {
   try {
     const client = createOdooClientForUser(req.odoo!);
     const lineId = Number(req.params.lineId);
+    const kind = pickTarget(req.params.kind);
     const { locationId, quantity } = req.body as { locationId: number; quantity: number };
-    if (!Number.isInteger(lineId) || !Number.isInteger(locationId) || typeof quantity !== "number" || !(quantity > 0)) {
+    if (!kind || !Number.isInteger(lineId) || !Number.isInteger(locationId) || typeof quantity !== "number" || !(quantity > 0)) {
       return res.status(400).json({
         error: "bad_request",
         message: "lineId and locationId must be integers and quantity must be a positive number",
       });
     }
-    const done = await selectPickLocation(client, Number(req.params.id), lineId, locationId, quantity);
+    const done = await selectPickLocation(client, Number(req.params.id), lineId, locationId, quantity, kind);
     if (!done) return res.status(404).json({ error: "not_found", message: "Line not found on this transfer" });
     res.json({ lineId, locationId, quantity });
   } catch (err) {
