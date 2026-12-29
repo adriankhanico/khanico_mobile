@@ -381,13 +381,3 @@ export interface RelatedReturns {
   /** Returns made from this transfer. */
   returns: ReturnLink[];
 }
-
-export type CantFindReason = "empty" | "fewer" | "wrong_product";
-
-export interface CantFindRequest {
-  reason: CantFindReason;
-  /** With "fewer": how many were found, kept on the line. */
-  foundQty?: number;
-  /** True when the picker takes it from another bin next: the line stays as it is for the bin picker. */
-  keepLine?: boolean;
-}

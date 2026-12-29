@@ -1,15 +1,8 @@
 import { Router, type Response } from "express";
-import type {
-  CantFindRequest,
-  CreateReturnRequest,
-  PickingStatusFilter,
-  ScanRequest,
-  TakeFromBinRequest,
-} from "@khanico/shared";
+import type { CreateReturnRequest, PickingStatusFilter, ScanRequest, TakeFromBinRequest } from "@khanico/shared";
 import { createOdooClientForUser } from "../odoo/client.js";
 import { createReturn, getRelatedReturns, getReturnableLines, ReturnNotAllowedError } from "../odoo/returns.js";
 import {
-  flagCantFind,
   getPicking,
   getPickLocationOptions,
   selectPickLocation,
@@ -412,35 +405,6 @@ pickingRouter.get("/:id/related-returns", async (req, res, next) => {
   try {
     const client = createOdooClientForUser(req.odoo!);
     res.json(await getRelatedReturns(client, Number(req.params.id)));
-  } catch (err) {
-    next(err);
-  }
-});
-
-pickingRouter.post("/:id/lines/:lineId/cant-find", async (req, res, next) => {
-  try {
-    const lineId = Number(req.params.lineId);
-    const body = (req.body ?? {}) as CantFindRequest;
-    if (
-      !Number.isInteger(lineId) ||
-      !["empty", "fewer", "wrong_product"].includes(body.reason) ||
-      (body.foundQty !== undefined && typeof body.foundQty !== "number") ||
-      (body.keepLine !== undefined && typeof body.keepLine !== "boolean")
-    ) {
-      return res.status(400).json({
-        error: "bad_request",
-        message: "reason must be empty, fewer or wrong_product; foundQty a number; keepLine a boolean",
-      });
-    }
-    const client = createOdooClientForUser(req.odoo!);
-    try {
-      const done = await flagCantFind(client, Number(req.params.id), lineId, body);
-      if (!done) return res.status(404).json({ error: "not_found", message: "Line not found on this transfer" });
-      res.json({ lineId, flagged: true });
-    } catch (err) {
-      if (err instanceof InvalidBinError) return res.status(400).json({ error: "invalid_qty", message: err.message });
-      throw err;
-    }
   } catch (err) {
     next(err);
   }

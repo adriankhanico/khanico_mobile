@@ -1,7 +1,5 @@
 import type {
   BackorderDecisionResult,
-  CantFindReason,
-  CantFindRequest,
   CreateReturnRequest,
   CreateReturnResult,
   RelatedReturns,
@@ -739,11 +737,6 @@ async function mountPickingDetail(root: HTMLElement, picking: Picking) {
               <span class="requested-qty ${line.quantity < line.requestedQty ? "shortfall" : ""}">
                 Requested: ${line.requestedQty}
               </span>
-              ${
-                line.picked
-                  ? ""
-                  : `<button type="button" class="link-btn cant-find-btn" data-cant-find-id="${line.id}">Can't find it</button>`
-              }
             </div>
             ${
               isInvalid
@@ -794,12 +787,6 @@ async function mountPickingDetail(root: HTMLElement, picking: Picking) {
       el.addEventListener("click", () => {
         const line = unreservedLines.find((l) => l.id === Number(el.dataset.infoMoveId))!;
         openProductInfoModal(line.productId, line.productName);
-      });
-    });
-
-    linesEl.querySelectorAll<HTMLButtonElement>("[data-cant-find-id]").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        openCantFind(currentLines.find((l) => l.id === Number(btn.dataset.cantFindId))!);
       });
     });
 
@@ -975,80 +962,6 @@ async function mountPickingDetail(root: HTMLElement, picking: Picking) {
       () => {
         binPicker = null;
       }
-    );
-  }
-
-  /** "Can't find it": say what's wrong, flag the bin for a recount, then take it from another bin or skip. */
-  function openCantFind(line: PickingLine) {
-    const overlay = document.createElement("div");
-    overlay.className = "modal-overlay";
-    overlay.innerHTML = `
-      <div class="modal-panel" role="dialog" aria-labelledby="cant-find-title">
-        <button type="button" class="modal-close" aria-label="Close">${icon("x")}</button>
-        <h3 id="cant-find-title">Can't find ${escapeHtml(splitProductDisplayName(line.productName).name)}</h3>
-        <p class="muted">At ${escapeHtml(line.locationName)}. What did you see?</p>
-        <div class="cant-find-options">
-          <label class="cant-find-option"><input type="radio" name="cant-find-reason" value="empty" checked /> Bin is empty</label>
-          <label class="cant-find-option"><input type="radio" name="cant-find-reason" value="fewer" /> Found fewer than ${line.quantity}</label>
-          <label class="cant-find-option"><input type="radio" name="cant-find-reason" value="wrong_product" /> Wrong product in bin</label>
-        </div>
-        <label id="cant-find-qty-row" class="cant-find-qty" hidden>How many did you find?
-          <input id="cant-find-qty" type="number" class="qty-input" min="0" max="${line.quantity}" step="any" />
-        </label>
-        <p class="muted">Either way, the bin goes on Inventory's recount list.</p>
-        <p id="cant-find-error" class="error" role="alert" hidden></p>
-        <div class="cant-find-actions">
-          <button type="button" class="btn-secondary" data-cant-find-action="other-bin">Take from another bin</button>
-          <button type="button" class="btn-primary" data-cant-find-action="skip">Flag and skip</button>
-        </div>
-      </div>
-    `;
-    document.body.appendChild(overlay);
-
-    const close = () => overlay.remove();
-    overlay.querySelector(".modal-close")!.addEventListener("click", close);
-    overlay.addEventListener("click", (e) => {
-      if (e.target === overlay) close();
-    });
-    const qtyRow = overlay.querySelector<HTMLElement>("#cant-find-qty-row")!;
-    const qtyInput = overlay.querySelector<HTMLInputElement>("#cant-find-qty")!;
-    const errorEl = overlay.querySelector<HTMLElement>("#cant-find-error")!;
-    const reason = () => overlay.querySelector<HTMLInputElement>("[name=cant-find-reason]:checked")!.value as CantFindReason;
-    overlay.querySelectorAll<HTMLInputElement>("[name=cant-find-reason]").forEach((radio) =>
-      radio.addEventListener("change", () => {
-        qtyRow.hidden = reason() !== "fewer";
-        errorEl.hidden = true;
-      })
-    );
-
-    overlay.querySelectorAll<HTMLButtonElement>("[data-cant-find-action]").forEach((btn) =>
-      btn.addEventListener("click", async () => {
-        const otherBin = btn.dataset.cantFindAction === "other-bin";
-        const body: CantFindRequest = { reason: reason(), keepLine: otherBin };
-        if (body.reason === "fewer") {
-          body.foundQty = Number(qtyInput.value);
-          if (!(body.foundQty > 0 && body.foundQty < line.quantity)) {
-            errorEl.textContent = `Enter how many you found: more than 0 and less than ${line.quantity}.`;
-            errorEl.hidden = false;
-            return;
-          }
-        }
-        btn.disabled = true;
-        try {
-          await apiPost(`/pickings/${picking.id}/lines/${line.id}/cant-find`, body);
-        } catch (err) {
-          errorEl.textContent = apiErrorMessage(err, "Couldn't flag it. Try again.");
-          errorEl.hidden = false;
-          btn.disabled = false;
-          return;
-        }
-        close();
-        scanStatus.innerHTML = `<span class="success">${escapeHtml(line.locationName)} flagged for a recount.${
-          otherBin ? "" : " The rest goes to a backorder when you validate."
-        }</span>`;
-        if (otherBin) openLineBinPicker(line, "move");
-        else await refreshLines();
-      })
     );
   }
 
