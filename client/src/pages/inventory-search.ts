@@ -84,15 +84,21 @@ export function mountInventorySearch(root: HTMLElement) {
 
   let scanner: CameraScanner | null = null;
 
+  let latestSearch = 0;
+
+  /** Only the latest search shows its results: a scan also cancels the search still pending for the box's old text. */
   async function runSearch(query: string) {
+    if (debounceTimer) clearTimeout(debounceTimer);
+    const search = ++latestSearch;
     if (!query.trim()) {
       results.innerHTML = "";
       return;
     }
     try {
       const products = await apiGet<Product[]>(`/inventory/search?q=${encodeURIComponent(query)}`);
-      renderResults(results, products);
+      if (search === latestSearch) renderResults(results, products);
     } catch {
+      if (search !== latestSearch) return;
       results.innerHTML = `<p class="error">Search failed.</p>`;
     }
   }
