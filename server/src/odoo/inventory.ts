@@ -7,6 +7,7 @@ import type {
   StockMoveDirection,
   StockMoveHistoryEntry,
 } from "@khanico/shared";
+import { BRAND_FIELD } from "./barcodes.js";
 import type { OdooClient } from "./client.js";
 import { allBarcodes, getAdditionalBarcodes, getMultiBarcodeInfo } from "./multi-barcode.js";
 
@@ -34,7 +35,7 @@ const PRODUCT_FIELDS = [
   "qty_available",
   "taxes_id",
 ];
-const PRODUCT_DETAIL_FIELDS = [...PRODUCT_FIELDS, "description_sale"];
+const PRODUCT_DETAIL_FIELDS = [...PRODUCT_FIELDS, "description_sale", BRAND_FIELD];
 
 async function computeVatRates(client: OdooClient, rows: any[]): Promise<Map<number, number>> {
   const taxIds = [...new Set(rows.flatMap((row) => row.taxes_id as number[]))];
@@ -120,6 +121,7 @@ export async function getProductDetail(
   ]);
   return {
     ...toProduct(rows[0], vatRates.get(rows[0].id) ?? 0, allBarcodes(rows[0].barcode || null, multiBarcode?.barcodes)),
+    brandName: rows[0][BRAND_FIELD] ? rows[0][BRAND_FIELD][1] : null,
     description: rows[0].description_sale || null,
     locations,
     multiBarcode,

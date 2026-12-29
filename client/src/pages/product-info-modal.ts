@@ -70,6 +70,7 @@ export async function openProductInfoModal(productId: number, fallbackName: stri
       <button type="button" class="modal-close" aria-label="Close">${icon("x")}</button>
       <h3>${escapeHtml(detail.name)}</h3>
       <div class="modal-meta">
+        <div><span class="muted">Brand</span> ${escapeHtml(detail.brandName ?? "—")}</div>
         <div><span class="muted">Part #</span> <strong class="part-number-value">${escapeHtml(detail.defaultCode ?? "—")}</strong></div>
         <div>
           <span class="muted">Barcode</span> ${escapeHtml(detail.barcode ?? "—")}

@@ -172,6 +172,7 @@ export interface SaleOrderCreateInput {
 }
 
 export interface ProductDetail extends Product {
+  brandName: string | null;
   description: string | null;
   locations: StockLocationQty[];
   /** Additional barcodes (khanico_multi_barcode module); null when the module isn't installed. */

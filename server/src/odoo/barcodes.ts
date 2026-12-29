@@ -20,7 +20,7 @@ const MISSING_BARCODE_DOMAIN = [
 ];
 
 /** Brand comes from the product_brand module (product.template.product_brand_id). */
-const BRAND_FIELD = "product_brand_id";
+export const BRAND_FIELD = "product_brand_id";
 
 /** A product with an additional barcode (khanico_multi_barcode) isn't missing one. */
 async function missingBarcodeDomain(client: OdooClient): Promise<unknown[]> {
