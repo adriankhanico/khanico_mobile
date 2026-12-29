@@ -21,6 +21,8 @@ import {
   resolveBackorder,
   scanOnPicking,
   setMoveLinePicked,
+  shipWithoutStock,
+  ShipWithoutStockError,
   SourceScanRequiredError,
   takeLineFromBin,
   updateMoveLineQuantity,
@@ -301,6 +303,24 @@ pickingRouter.post("/:id/:kind/:lineId/select-location", async (req, res, next) 
     if (!done) return res.status(404).json({ error: "not_found", message: "Line not found on this transfer" });
     res.json({ lineId, locationId, quantity });
   } catch (err) {
+    next(err);
+  }
+});
+
+pickingRouter.post("/:id/moves/:moveId/ship-without-stock", async (req, res, next) => {
+  try {
+    const client = createOdooClientForUser(req.odoo!);
+    const moveId = Number(req.params.moveId);
+    if (!Number.isInteger(moveId)) {
+      return res.status(400).json({ error: "bad_request", message: "moveId must be an integer" });
+    }
+    const done = await shipWithoutStock(client, Number(req.params.id), moveId);
+    if (!done) return res.status(404).json({ error: "not_found", message: "Product not found on this transfer" });
+    res.json({ moveId });
+  } catch (err) {
+    if (err instanceof ShipWithoutStockError) {
+      return res.status(400).json({ error: "cannot_ship_without_stock", message: err.message });
+    }
     next(err);
   }
 });

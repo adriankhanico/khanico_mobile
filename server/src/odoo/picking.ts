@@ -37,6 +37,7 @@ export const PICKING_FIELDS = [
   "id",
   "name",
   "picking_type_id",
+  "picking_type_code",
   "state",
   "origin",
   "partner_id",
@@ -52,6 +53,7 @@ export function toPicking(row: any): Picking {
     name: row.name,
     pickingTypeId: row.picking_type_id[0],
     pickingTypeName: stripCompanyPrefix(row.picking_type_id[1]),
+    isDelivery: row.picking_type_code === "outgoing",
     state: row.state,
     origin: row.origin || null,
     partnerName: row.partner_id ? row.partner_id[1] : null,
@@ -807,6 +809,38 @@ export async function selectPickLocation(
     { move_id: moveId, location_id: locationId, quantity },
   ]);
   await client.executeKw("khanico.pick.location.select", "action_reserve", [[wizardId]]);
+  return true;
+}
+
+export class ShipWithoutStockError extends Error {}
+
+/**
+ * Puts a delivery's full requested quantity on a product Odoo reserved nothing for, so it can ship with
+ * stock going negative. Odoo adds the line itself, as when typing the quantity on the transfer.
+ * Returns false if the product isn't on this picking.
+ */
+export async function shipWithoutStock(client: OdooClient, pickingId: number, moveId: number): Promise<boolean> {
+  const [move] = await client.searchRead(
+    "stock.move",
+    [["id", "=", moveId], ["picking_id", "=", pickingId]],
+    ["state", "quantity", "product_uom_qty", "picking_code"]
+  );
+  if (!move) return false;
+  if (move.picking_code !== "outgoing") {
+    throw new ShipWithoutStockError("Only deliveries can ship without stock.");
+  }
+  if (move.state === "waiting") {
+    throw new ShipWithoutStockError("This product is still waiting on another transfer. Finish that one first.");
+  }
+  if (!["confirmed", "partially_available", "assigned"].includes(move.state) || move.quantity > 0) {
+    throw new ShipWithoutStockError("This product has changed. Reload the transfer and try again.");
+  }
+  await client.executeKw("stock.move", "write", [[moveId], { quantity: move.product_uom_qty }]);
+  // There's no shelf to scan, so where scans are required it counts as picked. Elsewhere leave it unticked:
+  // Odoo backorders every unticked line as soon as one is ticked.
+  if ((await getScanRules(client, pickingId)).sourceScanRequired) {
+    await client.executeKw("stock.move", "write", [[moveId], { picked: true }]);
+  }
   return true;
 }
 

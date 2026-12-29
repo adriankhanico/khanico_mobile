@@ -64,6 +64,8 @@ export interface Picking {
   name: string;
   pickingTypeId: number;
   pickingTypeName: string;
+  /** Goods leaving to a customer (Odoo picking_type_code "outgoing"). */
+  isDelivery: boolean;
   state: string;
   origin: string | null;
   partnerName: string | null;

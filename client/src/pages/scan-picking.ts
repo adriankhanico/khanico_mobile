@@ -765,6 +765,11 @@ async function mountPickingDetail(root: HTMLElement, picking: Picking) {
                   Select location
                 </button>
                 <div class="pick-location-panel" data-location-panel="moves/${line.id}" hidden></div>
+                ${
+                  picking.isDelivery
+                    ? `<button type="button" class="link-btn" data-ship-without-stock="${line.id}">Ship without stock</button>`
+                    : ""
+                }
               </div>
               <span class="state-pill state-cancel">Not reserved</span>
             </div>
@@ -828,6 +833,23 @@ async function mountPickingDetail(root: HTMLElement, picking: Picking) {
 
     linesEl.querySelectorAll<HTMLButtonElement>("[data-select-location]").forEach((btn) => {
       btn.addEventListener("click", () => openLocationPanel(btn.dataset.selectLocation!, btn));
+    });
+
+    linesEl.querySelectorAll<HTMLButtonElement>("[data-ship-without-stock]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const line = unreservedLines.find((l) => l.id === Number(btn.dataset.shipWithoutStock))!;
+        const name = splitProductDisplayName(line.productName).name;
+        if (!window.confirm(`Ship ${line.requestedQty} of ${name} with none in stock? Stock at ${line.locationName} goes negative when you validate.`)) return;
+        btn.disabled = true;
+        try {
+          await apiPost(`/pickings/${picking.id}/moves/${line.id}/ship-without-stock`, {});
+          scanStatus.innerHTML = `<span class="success">${escapeHtml(name)} added. Stock goes negative when you validate.</span>`;
+          await refreshLines();
+        } catch (err) {
+          scanStatus.innerHTML = `<span class="error">${escapeHtml(apiErrorMessage(err, "Couldn't add it. Try again."))}</span>`;
+          btn.disabled = false;
+        }
+      });
     });
 
     linesEl.querySelectorAll<HTMLButtonElement>("[data-toggle-picked-id]").forEach((btn) => {
