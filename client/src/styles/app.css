@@ -2152,3 +2152,47 @@ button:not(:disabled):active,
 .related-return a {
   font-weight: 600;
 }
+
+.cant-find-btn {
+  margin-left: auto;
+  color: var(--amber-ink);
+}
+
+.cant-find-options {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  margin: 0.75rem 0;
+}
+
+.cant-find-option {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  padding: 0.7rem 0.85rem;
+  border: 1.5px solid var(--border);
+  border-radius: var(--radius-input);
+}
+
+.cant-find-option:has(input:checked) {
+  border-color: var(--blue);
+}
+
+.cant-find-qty[hidden] {
+  display: none;
+}
+
+.cant-find-qty {
+  display: block;
+  margin-bottom: 0.75rem;
+}
+
+.cant-find-actions {
+  display: flex;
+  gap: 0.5rem;
+  margin-top: 0.75rem;
+}
+
+.cant-find-actions button {
+  flex: 1;
+}

@@ -1,6 +1,8 @@
 import type {
   BackorderDecisionResult,
   BinOption,
+  CantFindReason,
+  CantFindRequest,
   LocationOption,
   Picking,
   PickingLine,
@@ -893,4 +895,79 @@ export async function resolveBackorder(
   }
 
   return { validated: true, backorderName };
+}
+
+const CANT_FIND_LABELS: Record<CantFindReason, string> = {
+  empty: "Bin is empty",
+  fewer: "Found fewer",
+  wrong_product: "Wrong product in bin",
+};
+
+/** The Odoo user "Inventory" (by name or login), who does the recounts; null unless exactly one matches. */
+async function findRecountUserId(client: OdooClient): Promise<number | null> {
+  const users = await client.searchRead(
+    "res.users",
+    ["|", ["name", "=ilike", "inventory"], ["login", "=ilike", "inventory"]],
+    ["id"],
+    { limit: 2 }
+  );
+  return users.length === 1 ? users[0].id : null;
+}
+
+/**
+ * "Can't find it" on a pick line: flags the bin for a recount the way Odoo's "Request a Count" does
+ * (count date today, assigned to the "Inventory" user; if there's no such user, to whoever already
+ * has it, else this user), notes it on the transfer,
+ * and unless the picker takes it from another bin, keeps only what was found reserved. The rest
+ * goes to a backorder on validation as usual. Returns false if the line isn't on this picking.
+ */
+export async function flagCantFind(
+  client: OdooClient,
+  pickingId: number,
+  lineId: number,
+  { reason, foundQty = 0, keepLine = false }: CantFindRequest
+): Promise<boolean> {
+  const [line] = await client.searchRead(
+    "stock.move.line",
+    [["id", "=", lineId], ["picking_id", "=", pickingId]],
+    ["product_id", "location_id", "lot_id", "package_id", "quantity"]
+  );
+  if (!line) return false;
+  if (reason === "fewer" && !(foundQty > 0 && foundQty < line.quantity)) {
+    throw new InvalidBinError(`Enter how many you found: more than 0 and less than ${line.quantity}.`);
+  }
+
+  const quants = await client.searchRead(
+    "stock.quant",
+    [
+      ["product_id", "=", line.product_id[0]],
+      ["location_id", "=", line.location_id[0]],
+      ["lot_id", "=", line.lot_id ? line.lot_id[0] : false],
+      ["package_id", "=", line.package_id ? line.package_id[0] : false],
+    ],
+    ["user_id"]
+  );
+  const today = new Date().toISOString().slice(0, 10);
+  const recountUserId = await findRecountUserId(client);
+  for (const quant of quants) {
+    await client.executeKw(
+      "stock.quant",
+      "write",
+      [[quant.id], { inventory_date: today, user_id: recountUserId ?? (quant.user_id ? quant.user_id[0] : client.uid) }],
+      { context: { inventory_mode: true } }
+    );
+  }
+
+  const found = reason === "fewer" ? ` (found ${foundQty} of ${line.quantity})` : "";
+  await client.executeKw("stock.picking", "message_post", [[pickingId]], {
+    body: `Can't find ${line.product_id[1]} at ${line.location_id[1]}: ${CANT_FIND_LABELS[reason]}${found}. Flagged for a recount.`,
+  });
+
+  if (keepLine) return true;
+  if (reason === "fewer") {
+    await client.executeKw("stock.move.line", "write", [[lineId], { quantity: foundQty }]);
+  } else {
+    await client.executeKw("stock.move.line", "unlink", [[lineId]]);
+  }
+  return true;
 }
